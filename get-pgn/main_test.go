@@ -200,3 +200,104 @@ func TestCheckMonthsAvailable(t *testing.T) {
 		})
 	}
 }
+
+// ============================================================
+// TestGetArchiveDownloadURL - URL construction for downloads
+// ============================================================
+func TestGetArchiveDownloadURL(t *testing.T) {
+	tests := []struct {
+		name       string
+		archiveURL string
+		format     string
+		expected   string
+	}{
+		{
+			name:       "PGN format",
+			archiveURL: "https://api.chess.com/pub/player/user/games/2024/01",
+			format:     "pgn",
+			expected:   "https://api.chess.com/pub/player/user/games/2024/01/pgn",
+		},
+		{
+			name:       "JSON format",
+			archiveURL: "https://api.chess.com/pub/player/user/games/2024/01",
+			format:     "json",
+			expected:   "https://api.chess.com/pub/player/user/games/2024/01",
+		},
+		{
+			name:       "default is PGN",
+			archiveURL: "https://api.chess.com/pub/player/user/games/2024/01",
+			format:     "",
+			expected:   "https://api.chess.com/pub/player/user/games/2024/01/pgn",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := getArchiveDownloadURL(tt.archiveURL, tt.format)
+			if result != tt.expected {
+				t.Errorf("getArchiveDownloadURL(%q, %q) = %q, want %q",
+					tt.archiveURL, tt.format, result, tt.expected)
+			}
+		})
+	}
+}
+
+// ============================================================
+// TestGetOutputFilename - Filename construction
+// ============================================================
+func TestGetOutputFilename(t *testing.T) {
+	tests := []struct {
+		name       string
+		player     string
+		year       string
+		month      string
+		format     string
+		singleFile bool
+		expected   string
+	}{
+		{
+			name:       "PGN monthly file",
+			player:     "user",
+			year:       "2024",
+			month:      "01",
+			format:     "pgn",
+			singleFile: false,
+			expected:   "user_2024-01.pgn",
+		},
+		{
+			name:       "JSON monthly file",
+			player:     "user",
+			year:       "2024",
+			month:      "01",
+			format:     "json",
+			singleFile: false,
+			expected:   "user_2024-01.json",
+		},
+		{
+			name:       "PGN single file",
+			player:     "user",
+			year:       "2024",
+			month:      "01",
+			format:     "pgn",
+			singleFile: true,
+			expected:   "user.pgn",
+		},
+		{
+			name:       "JSON single file",
+			player:     "user",
+			year:       "2024",
+			month:      "01",
+			format:     "json",
+			singleFile: true,
+			expected:   "user.json",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := getOutputFilename(tt.player, tt.year, tt.month, tt.format, tt.singleFile)
+			if result != tt.expected {
+				t.Errorf("getOutputFilename(%q, %q, %q, %q, %v) = %q, want %q",
+					tt.player, tt.year, tt.month, tt.format, tt.singleFile, result, tt.expected)
+			}
+		})
+	}
+}
