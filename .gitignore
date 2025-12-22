@@ -4,3 +4,6 @@
 *.zip
 .vscode
 .idea/
+
+# Build output
+bin/
