@@ -4,11 +4,24 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
+
+// Version can be set at build time with -ldflags
+var version = "dev"
+
+// User-Agent header required by chess.com API
+// See: https://www.chess.com/news/view/published-data-api
+const userAgent = "get-pgn/1.0 (github.com/lgbarn/get-pgn)"
+
+// HTTP client with timeout
+var httpClient = &http.Client{
+	Timeout: 2 * time.Minute,
+}
 
 // ArchiveReader interface
 type ArchiveReader interface {
@@ -17,7 +30,7 @@ type ArchiveReader interface {
 
 // ArchiveConstructer interface
 type ArchiveConstructer interface {
-	constructArchive(data []uint8)
+	constructArchive(data []uint8) error
 }
 
 // ArchiveConstructorReader interface
@@ -36,29 +49,64 @@ func (ma *monthlyArchives) getArchiveList() []string {
 	return ma.Archives
 }
 
-func (ma *monthlyArchives) constructArchive(data []uint8) {
-	newData := []byte(data)
-	err := json.Unmarshal(newData, ma)
-	if err != nil {
-		panic(err)
+func (ma *monthlyArchives) constructArchive(data []uint8) error {
+	if len(data) == 0 {
+		return fmt.Errorf("empty data")
 	}
+	err := json.Unmarshal(data, ma)
+	if err != nil {
+		return fmt.Errorf("failed to parse JSON: %w", err)
+	}
+	return nil
 }
 
-// getLastXof get X number months
-func getLastXof(number int, inList []string) []string {
-	var outList []string
-	for i := len(inList)/2 - 1; i >= 0; i-- {
-		opp := len(inList) - 1 - i
-		inList[i], inList[opp] = inList[opp], inList[i]
+// validatePlayer validates the player name for safety
+func validatePlayer(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fmt.Errorf("player name required")
 	}
-	for i := 0; i < number; i++ {
-		outList = append(outList, inList[i])
+
+	// Check for dangerous characters that could be used for path traversal or injection
+	dangerousChars := "/\\:*?\"<>|\x00\n\r\t;"
+	if strings.ContainsAny(name, dangerousChars) {
+		return fmt.Errorf("invalid characters in player name")
 	}
-	for i := len(outList)/2 - 1; i >= 0; i-- {
-		opp := len(outList) - 1 - i
-		outList[i], outList[opp] = outList[opp], outList[i]
+
+	// Check for path traversal patterns
+	if strings.Contains(name, "..") || strings.Contains(name, "%2F") || strings.Contains(name, "%2f") {
+		return fmt.Errorf("invalid characters in player name")
 	}
-	return outList
+
+	return nil
+}
+
+// parseArchiveURL extracts year and month from a chess.com archive URL
+func parseArchiveURL(archive string) (year, month string, err error) {
+	if archive == "" {
+		return "", "", fmt.Errorf("empty archive URL")
+	}
+
+	parts := strings.Split(archive, "/")
+	if len(parts) < 9 {
+		return "", "", fmt.Errorf("unexpected archive URL format: %s", archive)
+	}
+
+	return parts[7], parts[8], nil
+}
+
+// getLastXof returns the last N elements from a list
+func getLastXof(count int, list []string) []string {
+	if count <= 0 {
+		return []string{}
+	}
+	if len(list) == 0 {
+		return []string{}
+	}
+	if count >= len(list) {
+		return list
+	}
+	return list[len(list)-count:]
 }
 
 func checkMonthsAvailable(getLastMonth int, acr ArchiveConstructorReader) int {
@@ -71,78 +119,166 @@ func checkMonthsAvailable(getLastMonth int, acr ArchiveConstructorReader) int {
 	return getLastMonth
 }
 
-func writePGNFiles(getLastMonth int, acr ArchiveConstructorReader, currFile string, CurrPlayer string, UseSingleFile bool) {
-	for _, archive := range getLastXof(getLastMonth, acr.getArchiveList()) {
-		currFile = getFileName(archive, CurrPlayer, UseSingleFile, currFile)
-		fmt.Println(currFile)
-		f, err := os.OpenFile(currFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		if err != nil {
-			panic(err)
-		}
-		if f != nil {
-			defer f.Close()
-		}
-		response, err := http.Get(archive + "/pgn")
-		if err != nil {
-			fmt.Printf("The HTTP request failed with error %s\n", err)
-		}
-		if response != nil {
-			defer response.Body.Close()
-		}
-		data, err := ioutil.ReadAll(response.Body)
-		if err != nil {
-			panic(err)
-		}
-		_, err = f.WriteString(string(data) + "\n")
-		if err != nil {
-			panic(err)
-		}
+// downloadArchive downloads a single archive to a file
+// Chess.com PGN endpoint: https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}/pgn
+func downloadArchive(archive, filename string) error {
+	f, err := os.OpenFile(filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("opening file %s: %w", filename, err)
 	}
+	defer f.Close()
+
+	// Create request with proper User-Agent header (required by chess.com)
+	req, err := http.NewRequest("GET", archive+"/pgn", nil)
+	if err != nil {
+		return fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/x-chess-pgn")
+
+	response, err := httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("HTTP request failed: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("rate limited (429) - wait and retry")
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP request returned status %d", response.StatusCode)
+	}
+
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return fmt.Errorf("reading response body: %w", err)
+	}
+
+	_, err = f.WriteString(string(data) + "\n")
+	if err != nil {
+		return fmt.Errorf("writing to file: %w", err)
+	}
+
+	return nil
 }
 
-func getFileName(archive string, CurrPlayer string, UseSingleFile bool, currFile string) string {
-	splitArchive := strings.Split(archive, "/")
-	year := splitArchive[7]
-	month := splitArchive[8]
+func writePGNFiles(getLastMonth int, acr ArchiveConstructorReader, currFile string, CurrPlayer string, UseSingleFile bool) error {
+	for _, archive := range getLastXof(getLastMonth, acr.getArchiveList()) {
+		filename, err := getFileName(archive, CurrPlayer, UseSingleFile, currFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v, skipping archive\n", err)
+			continue
+		}
+		fmt.Println(filename)
+
+		if err := downloadArchive(archive, filename); err != nil {
+			fmt.Fprintf(os.Stderr, "Error downloading archive: %v\n", err)
+			continue
+		}
+	}
+	return nil
+}
+
+func getFileName(archive string, CurrPlayer string, UseSingleFile bool, currFile string) (string, error) {
+	year, month, err := parseArchiveURL(archive)
+	if err != nil {
+		return "", err
+	}
+
 	fmt.Printf("Downloading games from %s/%s for %s\n", month, year, CurrPlayer)
 	if !UseSingleFile {
 		currFile = CurrPlayer + "_" + year + "-" + month + ".pgn"
 	}
-	return currFile
+	return currFile, nil
 }
 
-func getPlayerData(CurrPlayer string) []byte {
-	response, err := http.Get("https://api.chess.com/pub/player/" + CurrPlayer + "/games/archives")
+// getPlayerData fetches the list of game archives for a player
+// Chess.com archives endpoint: https://api.chess.com/pub/player/{username}/games/archives
+func getPlayerData(CurrPlayer string) ([]byte, error) {
+	url := "https://api.chess.com/pub/player/" + CurrPlayer + "/games/archives"
+
+	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		fmt.Printf("The HTTP request failed with error %s\n", err)
+		return nil, fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	response, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer response.Body.Close()
-	data, err := ioutil.ReadAll(response.Body)
-	if err != nil {
-		panic(err)
+
+	if response.StatusCode == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("rate limited (429) - wait and retry")
 	}
-	return data
+	if response.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("player '%s' not found", CurrPlayer)
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP request returned status %d", response.StatusCode)
+	}
+
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading response body: %w", err)
+	}
+	return data, nil
 }
 
 func main() {
 	var CurrPlayer string
 	var UseSingleFile bool
 	var getLastMonth int
+	var showVersion bool
 
-	var acr ArchiveConstructorReader = &monthlyArchives{}
+	flag.StringVar(&CurrPlayer, "p", "", "Player username to download games for")
+	flag.IntVar(&getLastMonth, "l", 9999, "Number of months to download (default: all)")
+	flag.BoolVar(&UseSingleFile, "s", false, "Save all games to a single file")
+	flag.BoolVar(&showVersion, "v", false, "Show version")
 
-	flag.StringVar(&CurrPlayer, "p", "", "Player to get pgn games")
-	flag.IntVar(&getLastMonth, "l", 9999, "Get last month of pgn games")
-	flag.BoolVar(&UseSingleFile, "s", false, "Save to a single file")
-	flag.Parse()
-	if CurrPlayer == "" {
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: get-pgn [options]\n\n")
+		fmt.Fprintf(os.Stderr, "Download chess games from chess.com in PGN format.\n\n")
+		fmt.Fprintf(os.Stderr, "Options:\n")
 		flag.PrintDefaults()
+		fmt.Fprintf(os.Stderr, "\nExamples:\n")
+		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen           Download all games\n")
+		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen -l 3      Download last 3 months\n")
+		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen -s        Save to single file\n")
+	}
+
+	flag.Parse()
+
+	if showVersion {
+		fmt.Printf("get-pgn version %s\n", version)
 		os.Exit(0)
 	}
 
+	if err := validatePlayer(CurrPlayer); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		flag.Usage()
+		os.Exit(1)
+	}
+
+	var acr ArchiveConstructorReader = &monthlyArchives{}
 	var currFile = CurrPlayer + ".pgn"
-	playerData := getPlayerData(CurrPlayer)
-	acr.constructArchive(playerData)
+
+	playerData, err := getPlayerData(CurrPlayer)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error fetching player data: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := acr.constructArchive(playerData); err != nil {
+		fmt.Fprintf(os.Stderr, "Error parsing player data: %v\n", err)
+		os.Exit(1)
+	}
+
 	getLastMonth = checkMonthsAvailable(getLastMonth, acr)
-	writePGNFiles(getLastMonth, acr, currFile, CurrPlayer, UseSingleFile)
+
+	if err := writePGNFiles(getLastMonth, acr, currFile, CurrPlayer, UseSingleFile); err != nil {
+		fmt.Fprintf(os.Stderr, "Error writing PGN files: %v\n", err)
+		os.Exit(1)
+	}
 }
