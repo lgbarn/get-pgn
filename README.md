@@ -9,7 +9,7 @@ This repository contains two CLI utilities:
 - **`get-pgn`** - Download games from Chess.com
 - **`get-li-pgn`** - Download games from Lichess.org
 
-Both tools are written in Go and compile to standalone binaries for Windows, Linux, and macOS.
+Both tools are written in Go and compile to standalone binaries for Windows, Linux, and macOS (Intel and Apple Silicon).
 
 ## Features
 
@@ -18,6 +18,7 @@ Both tools are written in Go and compile to standalone binaries for Windows, Lin
 - Download all games or specify number of months
 - Output in PGN or JSON format
 - Save to individual monthly files or a single combined file
+- Download result tracking (reports success/failure counts)
 - Proper User-Agent header compliance with Chess.com API
 - Rate limit handling (HTTP 429)
 - Input validation to prevent path traversal attacks
@@ -38,31 +39,50 @@ Both tools are written in Go and compile to standalone binaries for Windows, Lin
   - Include opening names
   - Sort order (ascending/descending by date)
 - Secure API token management via 1Password or environment variable
+- Token caching (1Password CLI called only once per session)
 - Progress indicator during download
 - Rate limit handling per Lichess API guidelines
 
 ## Installation
 
-### From Source
+### Prerequisites
 
-Requires [Go 1.21+](https://golang.org/dl/).
+- [Go 1.21+](https://golang.org/dl/)
+- [just](https://just.systems/) command runner
+
+```bash
+# Install just
+# macOS
+brew install just
+
+# Linux (Debian/Ubuntu)
+sudo apt install just
+
+# Or via cargo
+cargo install just
+```
+
+### From Source
 
 ```bash
 # Clone the repository
 git clone https://github.com/lgbarn/get-pgn.git
 cd get-pgn
 
-# Build all binaries (Windows, Linux, macOS)
-make
+# Build all binaries (12 total: Windows, Linux, macOS × amd64, arm64)
+just build
 
 # Binaries are created in ./bin/
 ls bin/
-# get-pgn-darwin-amd64
-# get-pgn-linux-amd64
-# get-pgn-windows-amd64
-# get-li-pgn-darwin-amd64
-# get-li-pgn-linux-amd64
-# get-li-pgn-windows-amd64
+# get-pgn-darwin-amd64      get-li-pgn-darwin-amd64
+# get-pgn-darwin-arm64      get-li-pgn-darwin-arm64
+# get-pgn-linux-amd64       get-li-pgn-linux-amd64
+# get-pgn-linux-arm64       get-li-pgn-linux-arm64
+# get-pgn-windows-amd64.exe get-li-pgn-windows-amd64.exe
+# get-pgn-windows-arm64.exe get-li-pgn-windows-arm64.exe
+
+# Build for current platform only (faster)
+just build-local
 ```
 
 ### Manual Installation
@@ -70,13 +90,21 @@ ls bin/
 Copy the appropriate binary for your platform to a directory in your `$PATH`:
 
 ```bash
-# macOS
+# macOS - Intel
 cp bin/get-pgn-darwin-amd64 /usr/local/bin/get-pgn
 cp bin/get-li-pgn-darwin-amd64 /usr/local/bin/get-li-pgn
 
-# Linux
+# macOS - Apple Silicon (M1/M2/M3/M4)
+cp bin/get-pgn-darwin-arm64 /usr/local/bin/get-pgn
+cp bin/get-li-pgn-darwin-arm64 /usr/local/bin/get-li-pgn
+
+# Linux - x86_64
 cp bin/get-pgn-linux-amd64 /usr/local/bin/get-pgn
 cp bin/get-li-pgn-linux-amd64 /usr/local/bin/get-li-pgn
+
+# Linux - ARM64 (Raspberry Pi, AWS Graviton, etc.)
+cp bin/get-pgn-linux-arm64 /usr/local/bin/get-pgn
+cp bin/get-li-pgn-linux-arm64 /usr/local/bin/get-li-pgn
 ```
 
 ## Usage
@@ -225,6 +253,8 @@ LICHESS_API_TOKEN="your-token" get-li-pgn -p username
 3. Create a new personal access token
 4. No special scopes are required for downloading games
 
+**Note:** The API token is cached after first retrieval. If using 1Password CLI, it's only called once per session for better performance.
+
 ## API Documentation
 
 These tools use the official APIs:
@@ -245,40 +275,61 @@ These tools use the official APIs:
 get-pgn/
 ├── get-pgn/           # Chess.com downloader
 │   ├── main.go
-│   ├── main_test.go
-│   └── Makefile
+│   └── main_test.go
 ├── get-li-pgn/        # Lichess downloader
 │   ├── main.go
-│   ├── main_test.go
-│   └── Makefile
-├── bin/               # Compiled binaries (not tracked in git)
-├── Makefile           # Top-level build orchestration
+│   └── main_test.go
+├── bin/               # Compiled binaries (12 total, not tracked in git)
+├── justfile           # Build system
 └── README.md
 ```
 
 ### Building
 
 ```bash
-# Build all platforms
-make
+# Build all platforms (12 binaries)
+just build
 
 # Build specific tool
-cd get-pgn && make
-cd get-li-pgn && make
+just build-get-pgn
+just build-get-li-pgn
+
+# Build for current platform only (fast)
+just build-local
+
+# Build for specific OS
+just build-darwin
+just build-linux
+just build-windows
 
 # Clean build artifacts
-make clean
+just clean
+
+# Show all available commands
+just --list
 ```
 
 ### Testing
 
 ```bash
 # Run all tests
-cd get-pgn && go test -v ./...
-cd get-li-pgn && go test -v ./...
+just test
 
-# Run with coverage
-go test -cover ./...
+# Verbose output
+just test-verbose
+
+# With race detector
+just test-race
+
+# Test specific tool
+just test-tool get-pgn
+just test-tool get-li-pgn
+
+# Coverage summary
+just coverage
+
+# HTML coverage report (opens in browser)
+just coverage-html
 ```
 
 ### Test Coverage
