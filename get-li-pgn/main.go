@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,8 +58,23 @@ type ExportOptions struct {
 	Sort     string // Sort order: "dateAsc" or "dateDesc"
 }
 
-// getAPIToken retrieves the Lichess API token from 1Password or environment variable
+// Token caching to avoid repeated 1Password lookups
+var (
+	cachedToken string
+	tokenOnce   sync.Once
+	tokenErr    error
+)
+
+// getAPIToken retrieves the Lichess API token, caching the result
 func getAPIToken() (string, error) {
+	tokenOnce.Do(func() {
+		cachedToken, tokenErr = fetchAPIToken()
+	})
+	return cachedToken, tokenErr
+}
+
+// fetchAPIToken retrieves the Lichess API token from 1Password or environment variable
+func fetchAPIToken() (string, error) {
 	// Try 1Password first
 	cmd := exec.Command("op", "read", "op://Private/Lichess API/credential")
 	output, err := cmd.Output()
@@ -247,6 +263,11 @@ func downloadGames(player, token, filename string, opts ExportOptions) error {
 	}
 	defer f.Close()
 
+	// Ensure file is synced on exit
+	defer func() {
+		f.Sync() // Best effort sync
+	}()
+
 	fmt.Printf("Downloading games for %s to %s...\n", player, filename)
 	if opts.Max > 0 {
 		fmt.Printf("  Max games: %d\n", opts.Max)
@@ -268,7 +289,9 @@ func downloadGames(player, token, filename string, opts ExportOptions) error {
 			if err == io.EOF {
 				// Write any remaining data
 				if line != "" {
-					f.WriteString(line)
+					if _, err := f.WriteString(line); err != nil {
+						return fmt.Errorf("writing final line: %w", err)
+					}
 				}
 				break
 			}

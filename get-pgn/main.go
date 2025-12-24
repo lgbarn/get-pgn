@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +19,9 @@ var version = "dev"
 // See: https://www.chess.com/news/view/published-data-api
 const userAgent = "get-pgn/1.0 (github.com/lgbarn/get-pgn)"
 
+// AllMonths indicates downloading all available months
+const AllMonths = 9999
+
 // HTTP client with timeout
 var httpClient = &http.Client{
 	Timeout: 2 * time.Minute,
@@ -28,14 +32,14 @@ type ArchiveReader interface {
 	getArchiveList() []string
 }
 
-// ArchiveConstructer interface
-type ArchiveConstructer interface {
+// ArchiveConstructor interface
+type ArchiveConstructor interface {
 	constructArchive(data []uint8) error
 }
 
 // ArchiveConstructorReader interface
 type ArchiveConstructorReader interface {
-	ArchiveConstructer
+	ArchiveConstructor
 	ArchiveReader
 }
 
@@ -146,11 +150,20 @@ func checkMonthsAvailable(getLastMonth int, acr ArchiveConstructorReader) int {
 // Chess.com PGN endpoint: https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}/pgn
 // Chess.com JSON endpoint: https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}
 func downloadArchive(url, filename, format string) error {
-	f, err := os.OpenFile(filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(filename, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("opening file %s: %w", filename, err)
 	}
 	defer f.Close()
+
+	// Ensure file is synced and closed properly
+	syncAndClose := func() error {
+		if err := f.Sync(); err != nil {
+			return fmt.Errorf("syncing file: %w", err)
+		}
+		return nil
+	}
+	defer syncAndClose() // Best effort sync on any exit path
 
 	// Create request with proper User-Agent header (required by chess.com)
 	req, err := http.NewRequest("GET", url, nil)
@@ -177,24 +190,33 @@ func downloadArchive(url, filename, format string) error {
 		return fmt.Errorf("HTTP request returned status %d", response.StatusCode)
 	}
 
-	data, err := io.ReadAll(response.Body)
+	_, err = io.Copy(f, response.Body)
 	if err != nil {
-		return fmt.Errorf("reading response body: %w", err)
+		return fmt.Errorf("copying response: %w", err)
 	}
 
-	_, err = f.WriteString(string(data) + "\n")
+	_, err = f.WriteString("\n")
 	if err != nil {
-		return fmt.Errorf("writing to file: %w", err)
+		return fmt.Errorf("writing newline: %w", err)
 	}
 
 	return nil
 }
 
-func writePGNFiles(getLastMonth int, acr ArchiveConstructorReader, currFile string, CurrPlayer string, UseSingleFile bool, format string) error {
+// DownloadResult tracks the outcome of downloading multiple archives
+type DownloadResult struct {
+	Succeeded int
+	Failed    int
+}
+
+func writePGNFiles(getLastMonth int, acr ArchiveConstructorReader, currFile string, CurrPlayer string, UseSingleFile bool, format string) (*DownloadResult, error) {
+	result := &DownloadResult{}
+
 	for _, archive := range getLastXof(getLastMonth, acr.getArchiveList()) {
 		filename, err := getFileName(archive, CurrPlayer, UseSingleFile, currFile, format)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: %v, skipping archive\n", err)
+			result.Failed++
 			continue
 		}
 		fmt.Println(filename)
@@ -202,10 +224,16 @@ func writePGNFiles(getLastMonth int, acr ArchiveConstructorReader, currFile stri
 		downloadURL := getArchiveDownloadURL(archive, format)
 		if err := downloadArchive(downloadURL, filename, format); err != nil {
 			fmt.Fprintf(os.Stderr, "Error downloading archive: %v\n", err)
+			result.Failed++
 			continue
 		}
+		result.Succeeded++
 	}
-	return nil
+
+	if result.Succeeded == 0 && result.Failed > 0 {
+		return result, fmt.Errorf("all %d downloads failed", result.Failed)
+	}
+	return result, nil
 }
 
 func getFileName(archive string, CurrPlayer string, UseSingleFile bool, currFile string, format string) (string, error) {
@@ -223,10 +251,10 @@ func getFileName(archive string, CurrPlayer string, UseSingleFile bool, currFile
 
 // getPlayerData fetches the list of game archives for a player
 // Chess.com archives endpoint: https://api.chess.com/pub/player/{username}/games/archives
-func getPlayerData(CurrPlayer string) ([]byte, error) {
-	url := "https://api.chess.com/pub/player/" + CurrPlayer + "/games/archives"
+func getPlayerData(player string) ([]byte, error) {
+	apiURL := fmt.Sprintf("https://api.chess.com/pub/player/%s/games/archives", url.PathEscape(player))
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -242,7 +270,7 @@ func getPlayerData(CurrPlayer string) ([]byte, error) {
 		return nil, fmt.Errorf("rate limited (429) - wait and retry")
 	}
 	if response.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("player '%s' not found", CurrPlayer)
+		return nil, fmt.Errorf("player '%s' not found", player)
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP request returned status %d", response.StatusCode)
@@ -263,7 +291,7 @@ func main() {
 	var format string
 
 	flag.StringVar(&CurrPlayer, "p", "", "Player username to download games for")
-	flag.IntVar(&getLastMonth, "l", 9999, "Number of months to download (default: all)")
+	flag.IntVar(&getLastMonth, "l", AllMonths, "Number of months to download (default: all)")
 	flag.BoolVar(&UseSingleFile, "s", false, "Save all games to a single file")
 	flag.BoolVar(&showVersion, "v", false, "Show version")
 	flag.StringVar(&format, "f", "pgn", "Output format: pgn or json")
@@ -320,8 +348,15 @@ func main() {
 
 	getLastMonth = checkMonthsAvailable(getLastMonth, acr)
 
-	if err := writePGNFiles(getLastMonth, acr, currFile, CurrPlayer, UseSingleFile, format); err != nil {
+	result, err := writePGNFiles(getLastMonth, acr, currFile, CurrPlayer, UseSingleFile, format)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error writing files: %v\n", err)
 		os.Exit(1)
+	}
+
+	if result.Failed > 0 {
+		fmt.Printf("Downloaded %d archives successfully, %d failed\n", result.Succeeded, result.Failed)
+	} else {
+		fmt.Printf("Downloaded %d archives successfully\n", result.Succeeded)
 	}
 }
