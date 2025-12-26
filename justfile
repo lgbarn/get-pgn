@@ -1,9 +1,12 @@
 # Chess PGN Downloader Build System
-# Replaces Makefiles for get-pgn (Chess.com) and get-li-pgn (Lichess)
+# Refactored with cmd/ structure
 
 # Configuration
 bindir := "bin"
 coverdir := "coverage"
+
+# Set GO111MODULE for all recipes
+export GO111MODULE := "on"
 
 # Default recipe - show available commands
 default:
@@ -18,45 +21,45 @@ build: build-get-pgn build-get-li-pgn
 
 # Build get-pgn for all platforms
 build-get-pgn: _ensure-bin
-    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-pgn-windows-amd64.exe ./get-pgn
-    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-pgn-windows-arm64.exe ./get-pgn
-    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-pgn-linux-amd64 ./get-pgn
-    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-pgn-linux-arm64 ./get-pgn
-    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-pgn-darwin-amd64 ./get-pgn
-    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-pgn-darwin-arm64 ./get-pgn
+    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-pgn-windows-amd64.exe ./cmd/get-pgn
+    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-pgn-windows-arm64.exe ./cmd/get-pgn
+    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-pgn-linux-amd64 ./cmd/get-pgn
+    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-pgn-linux-arm64 ./cmd/get-pgn
+    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-pgn-darwin-amd64 ./cmd/get-pgn
+    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-pgn-darwin-arm64 ./cmd/get-pgn
 
 # Build get-li-pgn for all platforms
 build-get-li-pgn: _ensure-bin
-    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-windows-amd64.exe ./get-li-pgn
-    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-windows-arm64.exe ./get-li-pgn
-    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-linux-amd64 ./get-li-pgn
-    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-linux-arm64 ./get-li-pgn
-    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-darwin-amd64 ./get-li-pgn
-    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-darwin-arm64 ./get-li-pgn
+    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-windows-amd64.exe ./cmd/get-li-pgn
+    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-windows-arm64.exe ./cmd/get-li-pgn
+    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-linux-amd64 ./cmd/get-li-pgn
+    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-linux-arm64 ./cmd/get-li-pgn
+    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-darwin-amd64 ./cmd/get-li-pgn
+    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-darwin-arm64 ./cmd/get-li-pgn
 
 # Build for current platform only (fast local build)
 build-local: _ensure-bin
-    go build -o {{bindir}}/get-pgn ./get-pgn
-    go build -o {{bindir}}/get-li-pgn ./get-li-pgn
+    go build -o {{bindir}}/get-pgn ./cmd/get-pgn
+    go build -o {{bindir}}/get-li-pgn ./cmd/get-li-pgn
 
 # Build for specific OS (all architectures)
 build-windows: _ensure-bin
-    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-pgn-windows-amd64.exe ./get-pgn
-    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-pgn-windows-arm64.exe ./get-pgn
-    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-windows-amd64.exe ./get-li-pgn
-    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-windows-arm64.exe ./get-li-pgn
+    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-pgn-windows-amd64.exe ./cmd/get-pgn
+    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-pgn-windows-arm64.exe ./cmd/get-pgn
+    GOOS=windows GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-windows-amd64.exe ./cmd/get-li-pgn
+    GOOS=windows GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-windows-arm64.exe ./cmd/get-li-pgn
 
 build-linux: _ensure-bin
-    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-pgn-linux-amd64 ./get-pgn
-    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-pgn-linux-arm64 ./get-pgn
-    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-linux-amd64 ./get-li-pgn
-    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-linux-arm64 ./get-li-pgn
+    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-pgn-linux-amd64 ./cmd/get-pgn
+    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-pgn-linux-arm64 ./cmd/get-pgn
+    GOOS=linux GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-linux-amd64 ./cmd/get-li-pgn
+    GOOS=linux GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-linux-arm64 ./cmd/get-li-pgn
 
 build-darwin: _ensure-bin
-    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-pgn-darwin-amd64 ./get-pgn
-    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-pgn-darwin-arm64 ./get-pgn
-    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-darwin-amd64 ./get-li-pgn
-    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-darwin-arm64 ./get-li-pgn
+    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-pgn-darwin-amd64 ./cmd/get-pgn
+    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-pgn-darwin-arm64 ./cmd/get-pgn
+    GOOS=darwin GOARCH=amd64 go build -o {{bindir}}/get-li-pgn-darwin-amd64 ./cmd/get-li-pgn
+    GOOS=darwin GOARCH=arm64 go build -o {{bindir}}/get-li-pgn-darwin-arm64 ./cmd/get-li-pgn
 
 # ============================================================================
 # TEST RECIPES
@@ -64,23 +67,23 @@ build-darwin: _ensure-bin
 
 # Run all tests
 test:
-    go test ./get-pgn/... ./get-li-pgn/...
+    go test ./...
 
 # Run all tests with verbose output
 test-verbose:
-    go test -v ./get-pgn/... ./get-li-pgn/...
+    go test -v ./...
 
-# Run tests for a specific tool (get-pgn or get-li-pgn)
-test-tool tool:
-    go test -v ./{{tool}}/...
+# Run tests for a specific package
+test-pkg pkg:
+    go test -v ./{{pkg}}/...
 
 # Run tests with race detector
 test-race:
-    go test -race ./get-pgn/... ./get-li-pgn/...
+    go test -race ./...
 
 # Run tests with short flag (skip long-running tests)
 test-short:
-    go test -short ./get-pgn/... ./get-li-pgn/...
+    go test -short ./...
 
 # ============================================================================
 # COVERAGE RECIPES
@@ -88,23 +91,23 @@ test-short:
 
 # Run tests with coverage summary
 coverage:
-    go test -cover ./get-pgn/... ./get-li-pgn/...
+    go test -cover ./...
 
 # Generate detailed coverage report
 coverage-report: _ensure-coverage
-    go test -coverprofile={{coverdir}}/coverage.out ./get-pgn/... ./get-li-pgn/...
+    go test -coverprofile={{coverdir}}/coverage.out ./...
     go tool cover -func={{coverdir}}/coverage.out
 
 # Generate and open HTML coverage report
 coverage-html: _ensure-coverage
-    go test -coverprofile={{coverdir}}/coverage.out ./get-pgn/... ./get-li-pgn/...
+    go test -coverprofile={{coverdir}}/coverage.out ./...
     go tool cover -html={{coverdir}}/coverage.out -o {{coverdir}}/coverage.html
     open {{coverdir}}/coverage.html
 
-# Coverage for specific tool
-coverage-tool tool: _ensure-coverage
-    go test -coverprofile={{coverdir}}/{{tool}}-coverage.out ./{{tool}}/...
-    go tool cover -func={{coverdir}}/{{tool}}-coverage.out
+# Coverage for specific package
+coverage-pkg pkg: _ensure-coverage
+    go test -coverprofile={{coverdir}}/{{pkg}}-coverage.out ./{{pkg}}/...
+    go tool cover -func={{coverdir}}/{{pkg}}-coverage.out
 
 # ============================================================================
 # CODE QUALITY RECIPES
@@ -112,15 +115,15 @@ coverage-tool tool: _ensure-coverage
 
 # Run go vet
 vet:
-    go vet ./get-pgn/... ./get-li-pgn/...
+    go vet ./...
 
 # Format code
 fmt:
-    go fmt ./get-pgn/... ./get-li-pgn/...
+    go fmt ./...
 
 # Check if code is formatted (fails if not)
 fmt-check:
-    @test -z "$(gofmt -l ./get-pgn ./get-li-pgn)" || (echo "Code not formatted. Run 'just fmt'" && exit 1)
+    @test -z "$(gofmt -l ./cmd ./pkg ./internal)" || (echo "Code not formatted. Run 'just fmt'" && exit 1)
 
 # Run all quality checks
 check: vet fmt-check test
@@ -140,8 +143,7 @@ clean:
 
 # Remove binaries and downloaded PGN files
 clean-all: clean
-    rm -rf get-pgn/*.pgn get-pgn/*.json
-    rm -rf get-li-pgn/*.pgn get-li-pgn/*.json
+    rm -rf *.pgn *.json
 
 # ============================================================================
 # UTILITY RECIPES
@@ -154,6 +156,14 @@ info:
     @echo "Tools: get-pgn (Chess.com), get-li-pgn (Lichess)"
     @echo "Platforms: windows, linux, darwin"
     @echo "Architectures: amd64, arm64"
+    @echo ""
+    @echo "Project structure:"
+    @echo "  cmd/get-pgn      - Chess.com CLI"
+    @echo "  cmd/get-li-pgn   - Lichess CLI"
+    @echo "  pkg/validation   - Shared validation"
+    @echo "  internal/common  - Shared infrastructure"
+    @echo "  internal/chesscom - Chess.com client"
+    @echo "  internal/lichess  - Lichess client"
     @echo ""
     @echo "Binary directory: {{bindir}}"
     @echo ""
