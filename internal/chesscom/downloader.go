@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/lgbarn/get-pgn/internal/common"
 	"github.com/lgbarn/get-pgn/pkg/validation"
@@ -20,6 +22,7 @@ type DownloadConfig struct {
 	MonthsLimit int    // Number of months to download (0 or AllMonths = all)
 	SingleFile  bool   // Combine all games into one file
 	Format      string // "pgn" or "json"
+	Standard    bool   // Leave out variant games, such as Chess960
 }
 
 // Validate checks that the config is valid.
@@ -86,7 +89,7 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 
 		fmt.Printf("Downloading games from %s/%s for %s\n", month, year, config.Player)
 
-		data, err := d.fetchArchive(d.buildDownloadURL(archiveURL, config.Format), config.Format)
+		data, err := d.fetchMonth(archiveURL, config)
 		if err != nil {
 			fmt.Printf("Error downloading archive: %v\n", err)
 			result.Failed++
@@ -170,6 +173,57 @@ func combineMonths(months [][]byte, format string) ([]byte, error) {
 		return nil, fmt.Errorf("encoding games: %w", err)
 	}
 	return append(combined, '\n'), nil
+}
+
+// fetchMonth downloads one month and removes variant games if necessary.
+func (d *Downloader) fetchMonth(archiveURL string, config DownloadConfig) ([]byte, error) {
+	if !config.Standard {
+		return d.fetchArchive(d.buildDownloadURL(archiveURL, config.Format), config.Format)
+	}
+
+	// Only the JSON document names the rules of every game. The PGN of some
+	// variants, such as odds chess, has no Variant tag.
+	data, err := d.fetchArchive(archiveURL, "json")
+	if err != nil {
+		return nil, err
+	}
+	return standardGames(data, config.Format)
+}
+
+// standardGames removes variant games from a JSON month and returns the other
+// games in the given format.
+func standardGames(data []byte, format string) ([]byte, error) {
+	var month monthlyGames
+	if err := json.Unmarshal(data, &month); err != nil {
+		return nil, fmt.Errorf("parsing games: %w", err)
+	}
+
+	standard := monthlyGames{Games: []json.RawMessage{}}
+	var pgns []string
+	for _, raw := range month.Games {
+		var game struct {
+			PGN   string `json:"pgn"`
+			Rules string `json:"rules"`
+		}
+		if err := json.Unmarshal(raw, &game); err != nil {
+			return nil, fmt.Errorf("parsing game: %w", err)
+		}
+		if game.Rules == "chess" {
+			standard.Games = append(standard.Games, raw)
+			if game.PGN != "" {
+				pgns = append(pgns, game.PGN)
+			}
+		}
+	}
+	if skipped := len(month.Games) - len(standard.Games); skipped > 0 {
+		fmt.Printf("  Left out %d variant games\n", skipped)
+	}
+
+	if format == "json" {
+		return json.Marshal(standard)
+	}
+	slices.Reverse(pgns) // the PGN endpoint lists the newest game first
+	return []byte(strings.Join(pgns, "\n\n")), nil
 }
 
 func (d *Downloader) buildDownloadURL(archiveURL, format string) string {

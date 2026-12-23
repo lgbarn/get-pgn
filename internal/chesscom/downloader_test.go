@@ -341,6 +341,75 @@ func TestDownloader_Download_SingleFileJSONMergesMonths(t *testing.T) {
 	assertFile(t, files, "player.json", `{"games":[{"id":1},{"id":2},{"id":3}]}`+"\n")
 }
 
+func TestDownloader_Download_Standard(t *testing.T) {
+	// Chess.com lists the oldest game first in JSON and last in PGN.
+	const (
+		game1  = `{"pgn":"game 1\n","rules":"chess"}`
+		c960   = `{"pgn":"game 2\n","rules":"chess960"}`
+		odds   = `{"pgn":"game 3\n","rules":"oddschess"}`
+		game4  = `{"pgn":"game 4\n","rules":"chess"}`
+		mixed  = `{"games":[` + game1 + "," + c960 + "," + odds + "," + game4 + `]}`
+		onlyV  = `{"games":[` + c960 + `]}`
+		pgnOut = "game 4\n\n\ngame 1\n\n"
+	)
+	tests := []struct {
+		name     string
+		config   DownloadConfig
+		response map[string]cannedResponse
+		file     string
+		want     string
+	}{
+		{
+			name:     "pgn keeps the order of the PGN endpoint",
+			config:   DownloadConfig{Player: "player", Format: "pgn", Standard: true},
+			response: map[string]cannedResponse{janURL: {http.StatusOK, mixed}},
+			file:     "player_2024-01.pgn",
+			want:     pgnOut,
+		},
+		{
+			name:     "json",
+			config:   DownloadConfig{Player: "player", Format: "json", Standard: true},
+			response: map[string]cannedResponse{janURL: {http.StatusOK, mixed}},
+			file:     "player_2024-01.json",
+			want:     `{"games":[` + game1 + "," + game4 + "]}\n",
+		},
+		{
+			name:     "single file",
+			config:   DownloadConfig{Player: "player", Format: "pgn", SingleFile: true, Standard: true},
+			response: map[string]cannedResponse{janURL: {http.StatusOK, mixed}},
+			file:     "player.pgn",
+			want:     pgnOut,
+		},
+		{
+			name:     "month with only variants",
+			config:   DownloadConfig{Player: "player", Format: "json", Standard: true},
+			response: map[string]cannedResponse{janURL: {http.StatusOK, onlyV}},
+			file:     "player_2024-01.json",
+			want:     `{"games":[]}` + "\n",
+		},
+		{
+			name:     "off keeps variants",
+			config:   DownloadConfig{Player: "player", Format: "json"},
+			response: map[string]cannedResponse{janURL: {http.StatusOK, mixed}},
+			file:     "player_2024-01.json",
+			want:     mixed + "\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := common.NewMockFileWriter()
+
+			_, err := NewDownloader(httpWithResponses(t, tt.response), files).Download(
+				tt.config, &MonthlyArchives{Archives: []string{janURL}})
+
+			if err != nil {
+				t.Fatalf("Download() error = %v", err)
+			}
+			assertFile(t, files, tt.file, tt.want)
+		})
+	}
+}
+
 func TestDownloader_Download_SingleFileFailedMonth(t *testing.T) {
 	tests := []struct {
 		name        string

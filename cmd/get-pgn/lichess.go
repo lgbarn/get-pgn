@@ -24,6 +24,9 @@ Filtering options:
   -type string Game type: bullet, blitz, rapid, classical, chess960, etc.
   -color str   Only games as: 'white' or 'black'
   -analysed    Only games with computer analysis
+  -standard    Leave out variants such as Chess960 (default: on)
+               Use -standard=false to include them
+               A variant in -type, such as chess960, also includes that variant
 
 PGN content options:
   -clocks      Include clock times in PGN
@@ -63,6 +66,7 @@ func runLichess(args []string, stderr io.Writer) int {
 	flags.BoolVar(&opts.Opening, "opening", false, "")
 	flags.BoolVar(&opts.Ongoing, "ongoing", false, "")
 	flags.StringVar(&opts.Sort, "sort", "", "")
+	flags.BoolVar(&opts.Standard, "standard", true, "")
 	if code, done := parseFlags(flags, args, stderr); done {
 		return code
 	}

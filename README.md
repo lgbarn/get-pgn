@@ -107,6 +107,8 @@ cp bin/get-pgn-linux-arm64 /usr/local/bin/get-pgn
 
 ## Usage
 
+Both commands download only standard chess games. To include variants such as Chess960, add `-standard=false`.
+
 ### Chess.com
 
 ```
@@ -119,6 +121,8 @@ Options:
   -l int       Number of months to download (default: all)
   -s           Save all games to a single file
   -f string    Output format: pgn or json (default "pgn")
+  -standard    Leave out variants such as Chess960 (default: on)
+               Use -standard=false to include them
 ```
 
 #### Examples
@@ -165,6 +169,9 @@ Filtering options:
   -type string Game type: bullet, blitz, rapid, classical, chess960, etc.
   -color str   Only games as: 'white' or 'black'
   -analysed    Only games with computer analysis
+  -standard    Leave out variants such as Chess960 (default: on)
+               Use -standard=false to include them
+               A variant in -type, such as chess960, also includes that variant
 
 PGN content options:
   -clocks      Include clock times in PGN

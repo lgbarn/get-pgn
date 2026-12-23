@@ -4,6 +4,7 @@ package lichess
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ var ValidPerfTypes = map[string]bool{
 	"threeCheck":     true,
 }
 
+// standardPerfTypes contains the game types that are not variants.
+var standardPerfTypes = []string{"ultraBullet", "bullet", "blitz", "rapid", "classical", "correspondence"}
+
 // ExportOptions contains all filtering and formatting options for game export.
 type ExportOptions struct {
 	Max      int    // Maximum number of games
@@ -44,6 +48,13 @@ type ExportOptions struct {
 	Opening  bool   // Include opening names in PGN
 	Ongoing  bool   // Include ongoing games
 	Sort     string // Sort order: "dateAsc" or "dateDesc"
+	Standard bool   // Leave out variant games, unless PerfType is a variant
+}
+
+// standardOnly reports whether to leave out variant games. A variant in
+// PerfType is an explicit request, so it has priority over Standard.
+func (o *ExportOptions) standardOnly() bool {
+	return o.Standard && (o.PerfType == "" || slices.Contains(standardPerfTypes, o.PerfType))
 }
 
 // Validate checks all options are valid.
@@ -151,6 +162,8 @@ func BuildAPIURL(player string, opts ExportOptions) string {
 	}
 	if opts.PerfType != "" {
 		params.Set("perfType", opts.PerfType)
+	} else if opts.standardOnly() {
+		params.Set("perfType", strings.Join(standardPerfTypes, ","))
 	}
 	if opts.Color != "" {
 		params.Set("color", opts.Color)

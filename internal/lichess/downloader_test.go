@@ -268,6 +268,127 @@ func TestDownloader_DownloadGames_ConnectionLost(t *testing.T) {
 	}
 }
 
+func TestDownloader_DownloadGames_Standard(t *testing.T) {
+	const (
+		standard1 = "[Event \"Game 1\"]\n[Variant \"Standard\"]\n\n1. e4 *\n\n\n"
+		position  = "[Event \"Game 2\"]\n[Variant \"From Position\"]\n\n1. d4 *\n\n\n"
+		chess960  = "[Event \"Game 3\"]\n[Variant \"Chess960\"]\n\n1. c4 *\n\n\n"
+		standard4 = "[Event \"Game 4\"]\n[Variant \"Standard\"]\n\n1. f4 *\n\n\n"
+		all       = standard1 + position + chess960 + standard4
+	)
+	tests := []struct {
+		name         string
+		opts         ExportOptions
+		wantPerfType string
+		want         string
+		wantGames    int
+	}{
+		{"on", ExportOptions{Standard: true},
+			"ultraBullet,bullet,blitz,rapid,classical,correspondence", standard1 + standard4, 2},
+		{"on with a standard type", ExportOptions{Standard: true, PerfType: "blitz"},
+			"blitz", standard1 + standard4, 2},
+		{"on with a variant type keeps the variant", ExportOptions{Standard: true, PerfType: "chess960"},
+			"chess960", all, 4},
+		{"off", ExportOptions{}, "", all, 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &common.MockHTTPClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					if got := req.URL.Query().Get("perfType"); got != tt.wantPerfType {
+						t.Errorf("perfType = %q, want %q", got, tt.wantPerfType)
+					}
+					return common.NewMockResponse(http.StatusOK, all), nil
+				},
+			}
+			files := common.NewMockFileWriter()
+
+			result, err := NewDownloader(client, files, &MockTokenProvider{Token: "token"}).
+				DownloadGames("player", tt.opts)
+
+			if err != nil {
+				t.Fatalf("DownloadGames() error = %v", err)
+			}
+			if got := files.Files["player_lichess.pgn"].Buffer.String(); got != tt.want {
+				t.Errorf("player_lichess.pgn = %q, want %q", got, tt.want)
+			}
+			if result.GameCount != tt.wantGames {
+				t.Errorf("GameCount = %d, want %d", result.GameCount, tt.wantGames)
+			}
+		})
+	}
+}
+
+// Lichess can send more games than max when the request has a perfType.
+func TestDownloader_DownloadGames_Max(t *testing.T) {
+	const (
+		position = "[Event \"Game 1\"]\n[Variant \"From Position\"]\n\n1. d4 *\n\n\n"
+		game2    = "[Event \"Game 2\"]\n[Variant \"Standard\"]\n\n1. e4 *\n\n\n"
+		game3    = "[Event \"Game 3\"]\n[Variant \"Standard\"]\n\n1. f4 *\n\n\n"
+	)
+	tests := []struct {
+		name      string
+		max       int
+		want      string
+		wantGames int
+	}{
+		{"no limit", 0, game2 + game3, 2},
+		{"below the number of standard games", 1, game2, 1},
+		{"equal to the number of standard games", 2, game2 + game3, 2},
+		{"above the number of standard games", 3, game2 + game3, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &common.MockHTTPClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					return common.NewMockResponse(http.StatusOK, position+game2+game3), nil
+				},
+			}
+			files := common.NewMockFileWriter()
+
+			result, err := NewDownloader(client, files, &MockTokenProvider{Token: "token"}).
+				DownloadGames("player", ExportOptions{Standard: true, Max: tt.max})
+
+			if err != nil {
+				t.Fatalf("DownloadGames() error = %v", err)
+			}
+			if got := files.Files["player_lichess.pgn"].Buffer.String(); got != tt.want {
+				t.Errorf("player_lichess.pgn = %q, want %q", got, tt.want)
+			}
+			if result.GameCount != tt.wantGames {
+				t.Errorf("GameCount = %d, want %d", result.GameCount, tt.wantGames)
+			}
+		})
+	}
+}
+
+func TestDownloader_DownloadGames_StandardConnectionLost(t *testing.T) {
+	const (
+		standard = "[Event \"Game 1\"]\n[Variant \"Standard\"]\n\n1. e4 *\n\n\n"
+		position = "[Event \"Game 2\"]\n[Variant \"From Position\"]\n\n1. d4 *\n\n\n"
+	)
+	client := &common.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			response := common.NewMockResponse(http.StatusOK, "")
+			response.Body = io.NopCloser(io.MultiReader(
+				strings.NewReader(standard+position+"[Event \"Game 3\"]\n"), iotest.ErrReader(io.ErrUnexpectedEOF)))
+			return response, nil
+		},
+	}
+	files := common.NewMockFileWriter()
+
+	_, err := NewDownloader(client, files, &MockTokenProvider{Token: "token"}).
+		DownloadGames("player", ExportOptions{Standard: true})
+
+	want := "reading response: unexpected EOF: player_lichess.pgn was not changed, 1 games are in player_lichess.partial.pgn"
+	if err == nil || err.Error() != want {
+		t.Errorf("DownloadGames() error = %v, want %q", err, want)
+	}
+	if got := files.Files["player_lichess.partial.pgn"].Buffer.String(); got != standard {
+		t.Errorf("partial file = %q, want %q", got, standard)
+	}
+}
+
 func TestDownloader_DownloadGames_HTTPError(t *testing.T) {
 	mockHTTP := &common.MockHTTPClient{
 		DoFunc: func(req *http.Request) (*http.Response, error) {

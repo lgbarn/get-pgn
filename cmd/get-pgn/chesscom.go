@@ -17,6 +17,8 @@ Options:
   -l int       Number of months to download (default: all)
   -s           Save all games to a single file
   -f string    Output format: pgn or json (default "pgn")
+  -standard    Leave out variants such as Chess960 (default: on)
+               Use -standard=false to include them
 
 Examples:
   get-pgn chesscom -p magnuscarlsen           Download all games in PGN
@@ -32,6 +34,7 @@ func runChesscom(args []string, stdout, stderr io.Writer) int {
 	flags.IntVar(&config.MonthsLimit, "l", chesscom.AllMonths, "")
 	flags.BoolVar(&config.SingleFile, "s", false, "")
 	flags.StringVar(&config.Format, "f", "pgn", "")
+	flags.BoolVar(&config.Standard, "standard", true, "")
 	if code, done := parseFlags(flags, args, stderr); done {
 		return code
 	}
