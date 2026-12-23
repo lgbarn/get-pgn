@@ -38,6 +38,17 @@ func TestValidatePlayer(t *testing.T) {
 		{"tab in name", "user\tname", true},
 		{"semicolon", "user;name", true},
 
+		// Characters that change the meaning of a URL
+		{"fragment", "user#name", true},
+		{"percent", "user%name", true},
+		{"ampersand", "user&name", true},
+		{"space", "user name", true},
+		{"single dot", "user.name", true},
+
+		// Characters that can change terminal output
+		{"escape character", "user\x1b[2Jname", true},
+		{"non-ASCII letter", "us\xd0\xb5r", true}, // Cyrillic letter in UTF-8
+
 		// Path traversal patterns
 		{"path traversal dots", "../etc/passwd", true},
 		{"path traversal in middle", "user/../etc", true},

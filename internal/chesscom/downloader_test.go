@@ -290,6 +290,22 @@ func TestDownloader_Download_FailedMonthKeepsExistingFile(t *testing.T) {
 	}
 }
 
+func TestDownloader_Download_DoesNotRequestArchiveOnOtherHost(t *testing.T) {
+	files := common.NewMockFileWriter()
+	client := httpWithResponses(t, nil) // fails the test on any request
+
+	_, err := NewDownloader(client, files).Download(
+		DownloadConfig{Player: "player", Format: "pgn"},
+		&MonthlyArchives{Archives: []string{"https://evil.example/pub/player/player/games/2024/01"}})
+
+	if err == nil || err.Error() != "all 1 downloads failed" {
+		t.Errorf("Download() error = %v, want 'all 1 downloads failed'", err)
+	}
+	if len(files.Files) != 0 {
+		t.Errorf("files = %v, want none", files.Files)
+	}
+}
+
 func TestDownloader_Download_SingleFileRerunReplacesGames(t *testing.T) {
 	files := common.NewMockFileWriter()
 	client := httpWithResponses(t, map[string]cannedResponse{

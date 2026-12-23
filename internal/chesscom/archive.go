@@ -4,8 +4,13 @@ package chesscom
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
+	"regexp"
 )
+
+// archiveURLPattern matches the only archive URLs that the tool requests. The
+// year and month become part of the output filename.
+var archiveURLPattern = regexp.MustCompile(
+	`^https://api\.chess\.com/pub/player/[A-Za-z0-9_-]+/games/([0-9]{4})/(0[1-9]|1[0-2])$`)
 
 // Archive represents a player's game archives from Chess.com.
 type Archive interface {
@@ -37,18 +42,19 @@ func (ma *MonthlyArchives) URLs() []string {
 }
 
 // ParseArchiveURL extracts year and month from a chess.com archive URL.
+// It rejects any other URL, because the URL comes from an API response.
 // Example: https://api.chess.com/pub/player/magnuscarlsen/games/2024/01
 func ParseArchiveURL(archive string) (year, month string, err error) {
 	if archive == "" {
 		return "", "", fmt.Errorf("empty archive URL")
 	}
 
-	parts := strings.Split(archive, "/")
-	if len(parts) < 9 {
-		return "", "", fmt.Errorf("unexpected archive URL format: %s", archive)
+	match := archiveURLPattern.FindStringSubmatch(archive)
+	if match == nil {
+		return "", "", fmt.Errorf("unexpected archive URL format: %q", archive)
 	}
 
-	return parts[7], parts[8], nil
+	return match[1], match[2], nil
 }
 
 // GetLastN returns the last n elements from a slice.

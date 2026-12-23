@@ -49,7 +49,7 @@ The tool is written in Go and compiles to one standalone binary for Windows, Lin
 
 ### Prerequisites
 
-- [Go 1.21+](https://golang.org/dl/)
+- [Go](https://go.dev/dl/) 1.27.5 or later (Go 1.21 and later download it automatically)
 - [just](https://just.systems/) command runner
 
 ```bash

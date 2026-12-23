@@ -3,28 +3,23 @@ package validation
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-// ValidatePlayer validates a player username for safety.
-// It rejects empty names and names containing characters that could be
-// used for path traversal or injection attacks.
+// playerPattern has the characters that Chess.com and Lichess usernames use.
+// All of them are safe in URLs, filenames, and terminal output.
+var playerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// ValidatePlayer checks that name is a possible player username.
+// It rejects empty names and all characters that usernames cannot contain,
+// which prevents path traversal and URL injection.
 func ValidatePlayer(name string) error {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
+	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("player name required")
 	}
-
-	// Check for dangerous characters that could be used for path traversal or injection
-	dangerousChars := "/\\:*?\"<>|\x00\n\r\t;"
-	if strings.ContainsAny(name, dangerousChars) {
+	if !playerPattern.MatchString(name) {
 		return fmt.Errorf("invalid characters in player name")
 	}
-
-	// Check for path traversal patterns
-	if strings.Contains(name, "..") || strings.Contains(name, "%2F") || strings.Contains(name, "%2f") {
-		return fmt.Errorf("invalid characters in player name")
-	}
-
 	return nil
 }

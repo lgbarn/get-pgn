@@ -97,6 +97,46 @@ func TestParseArchiveURL(t *testing.T) {
 			archive: "not-a-url",
 			wantErr: true,
 		},
+		{
+			name:    "unencrypted scheme",
+			archive: "http://api.chess.com/pub/player/user/games/2024/01",
+			wantErr: true,
+		},
+		{
+			name:    "other host",
+			archive: "https://evil.example/pub/player/user/games/2024/01",
+			wantErr: true,
+		},
+		{
+			name:    "expected host used as user info",
+			archive: "https://api.chess.com@evil.example/pub/player/user/games/2024/01",
+			wantErr: true,
+		},
+		{
+			name:    "path traversal in year",
+			archive: "https://api.chess.com/pub/player/user/games/../01",
+			wantErr: true,
+		},
+		{
+			name:    "backslash in month",
+			archive: "https://api.chess.com/pub/player/user/games/2024/..\\01",
+			wantErr: true,
+		},
+		{
+			name:    "month below range",
+			archive: "https://api.chess.com/pub/player/user/games/2024/00",
+			wantErr: true,
+		},
+		{
+			name:    "month above range",
+			archive: "https://api.chess.com/pub/player/user/games/2024/13",
+			wantErr: true,
+		},
+		{
+			name:    "extra query",
+			archive: "https://api.chess.com/pub/player/user/games/2024/01?x=1",
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
