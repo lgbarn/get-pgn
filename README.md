@@ -1,19 +1,21 @@
 # get-pgn
 
-Command-line tools for downloading chess games in PGN format from [Chess.com](https://www.chess.com) and [Lichess.org](https://lichess.org).
+Command-line tool for downloading chess games in PGN format from [Chess.com](https://www.chess.com) and [Lichess.org](https://lichess.org).
 
 ## Overview
 
-This repository contains two CLI utilities:
+`get-pgn` downloads games from both sites. Name the site first:
 
-- **`get-pgn`** - Download games from Chess.com
-- **`get-li-pgn`** - Download games from Lichess.org
+```bash
+get-pgn chesscom -p magnuscarlsen
+get-pgn lichess -p DrNykterstein
+```
 
-Both tools are written in Go and compile to standalone binaries for Windows, Linux, and macOS (Intel and Apple Silicon).
+The tool is written in Go and compiles to one standalone binary for Windows, Linux, and macOS (Intel and Apple Silicon).
 
 ## Features
 
-### get-pgn (Chess.com)
+### Chess.com
 
 - Download all games or specify number of months
 - Output in PGN or JSON format
@@ -23,7 +25,7 @@ Both tools are written in Go and compile to standalone binaries for Windows, Lin
 - Rate limit handling (HTTP 429)
 - Input validation to prevent path traversal attacks
 
-### get-li-pgn (Lichess.org)
+### Lichess.org
 
 - Comprehensive filtering options:
   - Maximum number of games
@@ -69,17 +71,17 @@ cargo install just
 git clone https://github.com/lgbarn/get-pgn.git
 cd get-pgn
 
-# Build all binaries (12 total: Windows, Linux, macOS × amd64, arm64)
+# Build all binaries (6 total: Windows, Linux, macOS × amd64, arm64)
 just build
 
 # Binaries are created in ./bin/
 ls bin/
-# get-pgn-darwin-amd64      get-li-pgn-darwin-amd64
-# get-pgn-darwin-arm64      get-li-pgn-darwin-arm64
-# get-pgn-linux-amd64       get-li-pgn-linux-amd64
-# get-pgn-linux-arm64       get-li-pgn-linux-arm64
-# get-pgn-windows-amd64.exe get-li-pgn-windows-amd64.exe
-# get-pgn-windows-arm64.exe get-li-pgn-windows-arm64.exe
+# get-pgn-darwin-amd64
+# get-pgn-darwin-arm64
+# get-pgn-linux-amd64
+# get-pgn-linux-arm64
+# get-pgn-windows-amd64.exe
+# get-pgn-windows-arm64.exe
 
 # Build for current platform only (faster)
 just build-local
@@ -92,27 +94,23 @@ Copy the appropriate binary for your platform to a directory in your `$PATH`:
 ```bash
 # macOS - Intel
 cp bin/get-pgn-darwin-amd64 /usr/local/bin/get-pgn
-cp bin/get-li-pgn-darwin-amd64 /usr/local/bin/get-li-pgn
 
 # macOS - Apple Silicon (M1/M2/M3/M4)
 cp bin/get-pgn-darwin-arm64 /usr/local/bin/get-pgn
-cp bin/get-li-pgn-darwin-arm64 /usr/local/bin/get-li-pgn
 
 # Linux - x86_64
 cp bin/get-pgn-linux-amd64 /usr/local/bin/get-pgn
-cp bin/get-li-pgn-linux-amd64 /usr/local/bin/get-li-pgn
 
 # Linux - ARM64 (Raspberry Pi, AWS Graviton, etc.)
 cp bin/get-pgn-linux-arm64 /usr/local/bin/get-pgn
-cp bin/get-li-pgn-linux-arm64 /usr/local/bin/get-li-pgn
 ```
 
 ## Usage
 
-### get-pgn (Chess.com)
+### Chess.com
 
 ```
-Usage: get-pgn [options]
+Usage: get-pgn chesscom -p <username> [options]
 
 Download chess games from chess.com in PGN or JSON format.
 
@@ -121,38 +119,37 @@ Options:
   -l int       Number of months to download (default: all)
   -s           Save all games to a single file
   -f string    Output format: pgn or json (default "pgn")
-  -v           Show version
 ```
 
 #### Examples
 
 ```bash
 # Download all games for a player
-get-pgn -p magnuscarlsen
+get-pgn chesscom -p magnuscarlsen
 
 # Download last 3 months of games
-get-pgn -p magnuscarlsen -l 3
+get-pgn chesscom -p magnuscarlsen -l 3
 
 # Save all games to a single file
-get-pgn -p magnuscarlsen -s
+get-pgn chesscom -p magnuscarlsen -s
 
 # Download in JSON format (includes more metadata)
-get-pgn -p magnuscarlsen -f json
+get-pgn chesscom -p magnuscarlsen -f json
 
 # Combine options: last 6 months, single file, JSON format
-get-pgn -p hikaru -l 6 -s -f json
+get-pgn chesscom -p hikaru -l 6 -s -f json
 ```
 
 #### Output Files
 
 - **Multiple files (default):** `username_YYYY-MM.pgn` (one per month)
-- **Single file (`-s`):** `username.pgn`
+- **Single file (`-s`):** `username.pgn`. Each run replaces this file with the months that you requested. If a month fails, the tool does not change this file. It saves the other months to `username.partial.pgn`.
 - **JSON format (`-f json`):** `.json` extension instead of `.pgn`
 
-### get-li-pgn (Lichess.org)
+### Lichess.org
 
 ```
-Usage: get-li-pgn [options] -p <username>
+Usage: get-pgn lichess -p <username> [options]
 
 Download chess games from lichess.org in PGN format.
 
@@ -175,9 +172,6 @@ PGN content options:
   -opening     Include opening names in PGN
   -ongoing     Include ongoing games
   -sort string Sort: 'dateAsc' or 'dateDesc'
-
-Other options:
-  -v           Show version
 ```
 
 #### Game Types
@@ -191,27 +185,27 @@ Valid values for `-type`:
 
 ```bash
 # Download all games for a player
-get-li-pgn -p DrNykterstein
+get-pgn lichess -p DrNykterstein
 
 # Download last 100 blitz games
-get-li-pgn -p DrNykterstein -max 100 -type blitz
+get-pgn lichess -p DrNykterstein -max 100 -type blitz
 
 # Download games from 2024, rated only
-get-li-pgn -p DrNykterstein -since 2024-01-01 -rated true
+get-pgn lichess -p DrNykterstein -since 2024-01-01 -rated true
 
 # Download games against a specific opponent with clocks and evals
-get-li-pgn -p DrNykterstein -vs Hikaru -clocks -evals
+get-pgn lichess -p DrNykterstein -vs Hikaru -clocks -evals
 
 # Download analyzed rapid games as white, sorted oldest first
-get-li-pgn -p DrNykterstein -type rapid -color white -analysed -sort dateAsc
+get-pgn lichess -p DrNykterstein -type rapid -color white -analysed -sort dateAsc
 
 # Download games with full PGN annotations
-get-li-pgn -p DrNykterstein -clocks -evals -opening
+get-pgn lichess -p DrNykterstein -clocks -evals -opening
 ```
 
 #### Output Files
 
-Games are saved to `username.pgn` in the current directory.
+Games are saved to `username_lichess.pgn` in the current directory. Each run replaces this file with the games that you requested. If the download stops early, the tool does not change this file. It saves the complete games to `username_lichess.partial.pgn`.
 
 ## Authentication
 
@@ -221,7 +215,7 @@ No authentication required. Chess.com's public API is freely accessible.
 
 ### Lichess.org
 
-Lichess requires an API token for downloading games. The tool supports two methods:
+An API token is optional. Without a token, the tool uses anonymous access, which has a lower rate limit. To use a token, choose one of two methods:
 
 #### Option 1: 1Password CLI (Recommended)
 
@@ -243,7 +237,7 @@ Set the `LICHESS_API_TOKEN` environment variable:
 export LICHESS_API_TOKEN="your-api-token-here"
 
 # Or set it for a single command
-LICHESS_API_TOKEN="your-token" get-li-pgn -p username
+LICHESS_API_TOKEN="your-token" get-pgn lichess -p username
 ```
 
 #### Getting a Lichess API Token
@@ -257,7 +251,7 @@ LICHESS_API_TOKEN="your-token" get-li-pgn -p username
 
 ## API Documentation
 
-These tools use the official APIs:
+This tool uses the official APIs:
 
 - **Chess.com:** [Published Data API](https://www.chess.com/news/view/published-data-api)
   - Archives endpoint: `https://api.chess.com/pub/player/{username}/games/archives`
@@ -273,13 +267,12 @@ These tools use the official APIs:
 
 ```
 get-pgn/
-├── get-pgn/           # Chess.com downloader
-│   ├── main.go
-│   └── main_test.go
-├── get-li-pgn/        # Lichess downloader
-│   ├── main.go
-│   └── main_test.go
-├── bin/               # Compiled binaries (12 total, not tracked in git)
+├── cmd/get-pgn/       # Command line for both sites
+├── internal/chesscom/ # Chess.com client
+├── internal/lichess/  # Lichess client
+├── internal/common/   # Shared HTTP and file code
+├── pkg/validation/    # Username validation
+├── bin/               # Compiled binaries (not tracked in git)
 ├── justfile           # Build system
 └── README.md
 ```
@@ -287,12 +280,8 @@ get-pgn/
 ### Building
 
 ```bash
-# Build all platforms (12 binaries)
+# Build all platforms (6 binaries)
 just build
-
-# Build specific tool
-just build-get-pgn
-just build-get-li-pgn
 
 # Build for current platform only (fast)
 just build-local
@@ -321,9 +310,8 @@ just test-verbose
 # With race detector
 just test-race
 
-# Test specific tool
-just test-tool get-pgn
-just test-tool get-li-pgn
+# Test one package directory
+just test-pkg internal
 
 # Coverage summary
 just coverage
@@ -334,7 +322,7 @@ just coverage-html
 
 ### Test Coverage
 
-Both tools include comprehensive tests for:
+The tests cover:
 - Input validation (player names, dangerous characters)
 - URL parsing and construction
 - Date parsing
@@ -349,7 +337,7 @@ Both APIs implement rate limiting:
 - **Chess.com:** Returns HTTP 429 when rate limited. Wait and retry.
 - **Lichess:** Returns HTTP 429 when rate limited. Wait a full minute before retrying.
 
-The tools automatically detect rate limiting and display appropriate error messages.
+The tool automatically detects rate limiting and displays appropriate error messages.
 
 ## Security
 
@@ -370,7 +358,9 @@ The tools automatically detect rate limiting and display appropriate error messa
 - Wait 1-2 minutes before retrying
 - For Lichess, ensure you're using an API token for higher rate limits
 
-### "no API token found" (Lichess)
+### "No Lichess API token found" (Lichess)
+
+This is a notice, not an error. The download continues with anonymous access. To use a token:
 
 - Set the `LICHESS_API_TOKEN` environment variable, or
 - Configure 1Password CLI with the correct item path

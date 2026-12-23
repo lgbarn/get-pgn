@@ -1,92 +1,92 @@
-// Command get-pgn downloads chess games from chess.com.
+// Command get-pgn downloads chess games from chess.com and lichess.org.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
-
-	"github.com/lgbarn/get-pgn/internal/chesscom"
-	"github.com/lgbarn/get-pgn/internal/common"
+	"strings"
 )
 
 // version can be set at build time with -ldflags
 var version = "dev"
 
+const usage = `Usage: get-pgn <site> -p <username> [options]
+
+Download chess games from Chess.com or Lichess.
+
+Sites:
+  chesscom     Download from chess.com
+  lichess      Download from lichess.org
+
+Options:
+  -h           Show this help
+  -v           Show version
+
+Examples:
+  get-pgn chesscom -p magnuscarlsen
+  get-pgn lichess -p DrNykterstein
+
+Run 'get-pgn chesscom -h' or 'get-pgn lichess -h' for the options of each site.
+`
+
 func main() {
-	var (
-		player      string
-		monthsLimit int
-		singleFile  bool
-		showVersion bool
-		format      string
-	)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	flag.StringVar(&player, "p", "", "Player username to download games for")
-	flag.IntVar(&monthsLimit, "l", chesscom.AllMonths, "Number of months to download (default: all)")
-	flag.BoolVar(&singleFile, "s", false, "Save all games to a single file")
-	flag.BoolVar(&showVersion, "v", false, "Show version")
-	flag.StringVar(&format, "f", "pgn", "Output format: pgn or json")
-
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: get-pgn [options]\n\n")
-		fmt.Fprintf(os.Stderr, "Download chess games from chess.com in PGN or JSON format.\n\n")
-		fmt.Fprintf(os.Stderr, "Options:\n")
-		flag.PrintDefaults()
-		fmt.Fprintf(os.Stderr, "\nExamples:\n")
-		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen           Download all games in PGN\n")
-		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen -l 3      Download last 3 months\n")
-		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen -s        Save to single file\n")
-		fmt.Fprintf(os.Stderr, "  get-pgn -p magnuscarlsen -f json   Download in JSON format\n")
+// run executes the command and returns the exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 1
 	}
 
-	flag.Parse()
-
-	if showVersion {
-		fmt.Printf("get-pgn version %s\n", version)
-		os.Exit(0)
+	switch args[0] {
+	case "chesscom":
+		return runChesscom(args[1:], stdout, stderr)
+	case "lichess":
+		return runLichess(args[1:], stderr)
+	case "-v", "--version":
+		fmt.Fprintf(stdout, "get-pgn version %s\n", version)
+		return 0
+	case "-h", "--help", "help":
+		fmt.Fprint(stdout, usage)
+		return 0
 	}
 
-	config := chesscom.DownloadConfig{
-		Player:      player,
-		MonthsLimit: monthsLimit,
-		SingleFile:  singleFile,
-		Format:      format,
+	if strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "Error: name the site first: 'chesscom' or 'lichess'\n\n%s", usage)
+	} else {
+		fmt.Fprintf(stderr, "Error: unknown site %q\n\n%s", args[0], usage)
 	}
+	return 1
+}
 
-	if err := config.Validate(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		flag.Usage()
-		os.Exit(1)
+// newFlagSet creates the options for one site. The -h option prints usageText.
+func newFlagSet(site, usageText string, stderr io.Writer) *flag.FlagSet {
+	flags := flag.NewFlagSet(site, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, usageText) }
+	return flags
+}
+
+// parseFlags parses args. If done is true, the program must exit with code.
+func parseFlags(flags *flag.FlagSet, args []string, stderr io.Writer) (code int, done bool) {
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0, true
+		}
+		return 1, true // the flag package already printed the error
 	}
-
-	// Create dependencies
-	httpClient := common.NewHTTPClient(common.ChessComTimeout)
-	fileWriter := &common.OSFileWriter{}
-	apiClient := chesscom.NewClient(httpClient)
-	downloader := chesscom.NewDownloader(httpClient, fileWriter)
-
-	// Fetch archive list
-	archives, err := apiClient.GetArchives(player)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error fetching player data: %v\n", err)
-		os.Exit(1)
+	if flags.NArg() > 0 {
+		return fail(stderr, fmt.Errorf("unexpected argument %q", flags.Arg(0))), true
 	}
+	return 0, false
+}
 
-	// Check available months
-	availableMonths := len(archives.URLs())
-	if monthsLimit > 0 && monthsLimit != chesscom.AllMonths && monthsLimit > availableMonths {
-		monthsLimit = availableMonths
-		config.MonthsLimit = monthsLimit
-		fmt.Printf("Downloading %d months of archived games\n", monthsLimit)
-	}
-
-	// Download games
-	result, err := downloader.Download(config, archives)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Println(result.Summary())
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "Error: %v\n", err)
+	return 1
 }

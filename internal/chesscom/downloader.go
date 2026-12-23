@@ -1,6 +1,8 @@
 package chesscom
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -72,8 +74,7 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 		urls = GetLastN(config.MonthsLimit, urls)
 	}
 
-	// Determine output filename for single file mode
-	singleFilename := config.Player + config.GetExtension()
+	var months [][]byte // months for single file mode, written after the loop
 
 	for _, archiveURL := range urls {
 		year, month, err := ParseArchiveURL(archiveURL)
@@ -83,22 +84,28 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 			continue
 		}
 
-		var filename string
-		if config.SingleFile {
-			filename = singleFilename
-		} else {
-			filename = fmt.Sprintf("%s_%s-%s%s", config.Player, year, month, config.GetExtension())
-		}
-
 		fmt.Printf("Downloading games from %s/%s for %s\n", month, year, config.Player)
-		fmt.Println(filename)
 
-		downloadURL := d.buildDownloadURL(archiveURL, config.Format)
-		if err := d.downloadArchive(downloadURL, filename, config.Format, config.SingleFile); err != nil {
+		data, err := d.fetchArchive(d.buildDownloadURL(archiveURL, config.Format), config.Format)
+		if err != nil {
 			fmt.Printf("Error downloading archive: %v\n", err)
 			result.Failed++
 			continue
 		}
+
+		if config.SingleFile {
+			months = append(months, data)
+			result.Succeeded++
+			continue
+		}
+
+		filename := fmt.Sprintf("%s_%s-%s%s", config.Player, year, month, config.GetExtension())
+		if err := d.fileWriter.Replace(filename, append(data, '\n')); err != nil {
+			fmt.Printf("Error writing %s: %v\n", filename, err)
+			result.Failed++
+			continue
+		}
+		fmt.Println(filename)
 		result.Succeeded++
 		result.Files = append(result.Files, filename)
 	}
@@ -106,7 +113,63 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 	if result.Succeeded == 0 && result.Failed > 0 {
 		return result, fmt.Errorf("all %d downloads failed", result.Failed)
 	}
+	if len(months) > 0 {
+		return result, d.writeSingleFile(config, months, result)
+	}
 	return result, nil
+}
+
+// writeSingleFile combines the months into one file. If a month failed, it
+// writes a separate partial file, so that a complete older file is not lost.
+func (d *Downloader) writeSingleFile(config DownloadConfig, months [][]byte, result *common.DownloadResult) error {
+	combined, err := combineMonths(months, config.Format)
+	if err != nil {
+		return err
+	}
+
+	filename := config.Player + config.GetExtension()
+	target := filename
+	if result.Failed > 0 {
+		target = config.Player + ".partial" + config.GetExtension()
+	}
+	if err := d.fileWriter.Replace(target, combined); err != nil {
+		return fmt.Errorf("writing %s: %w", target, err)
+	}
+	fmt.Println(target)
+	result.Files = append(result.Files, target)
+
+	if result.Failed > 0 {
+		return fmt.Errorf("%d of %d downloads failed: %s was not changed, other months are in %s",
+			result.Failed, result.Failed+result.Succeeded, filename, target)
+	}
+	return nil
+}
+
+// monthlyGames is the JSON document that Chess.com returns for one month.
+type monthlyGames struct {
+	Games []json.RawMessage `json:"games"`
+}
+
+// combineMonths joins PGN text, or merges JSON months into one document with
+// the same structure as a single month.
+func combineMonths(months [][]byte, format string) ([]byte, error) {
+	if format != "json" {
+		return append(bytes.Join(months, []byte("\n")), '\n'), nil
+	}
+
+	all := monthlyGames{Games: []json.RawMessage{}}
+	for _, data := range months {
+		var month monthlyGames
+		if err := json.Unmarshal(data, &month); err != nil {
+			return nil, fmt.Errorf("parsing games: %w", err)
+		}
+		all.Games = append(all.Games, month.Games...)
+	}
+	combined, err := json.Marshal(all)
+	if err != nil {
+		return nil, fmt.Errorf("encoding games: %w", err)
+	}
+	return append(combined, '\n'), nil
 }
 
 func (d *Downloader) buildDownloadURL(archiveURL, format string) string {
@@ -116,23 +179,11 @@ func (d *Downloader) buildDownloadURL(archiveURL, format string) string {
 	return archiveURL + "/pgn"
 }
 
-func (d *Downloader) downloadArchive(url, filename, format string, appendMode bool) error {
-	var f common.WriteSyncCloser
-	var err error
-
-	if appendMode {
-		f, err = d.fileWriter.Append(filename)
-	} else {
-		f, err = d.fileWriter.Create(filename)
-	}
-	if err != nil {
-		return fmt.Errorf("opening file %s: %w", filename, err)
-	}
-	defer f.Close()
-
+// fetchArchive downloads one month completely before anything is written.
+func (d *Downloader) fetchArchive(url, format string) ([]byte, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return fmt.Errorf("creating request: %w", err)
+		return nil, fmt.Errorf("creating request: %w", err)
 	}
 	req.Header.Set("User-Agent", d.userAgent)
 	if format == "json" {
@@ -143,28 +194,23 @@ func (d *Downloader) downloadArchive(url, filename, format string, appendMode bo
 
 	response, err := d.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("HTTP request failed: %w", err)
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusTooManyRequests {
-		return fmt.Errorf("rate limited (429) - wait and retry")
+		return nil, fmt.Errorf("rate limited (429) - wait and retry")
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP request returned status %d", response.StatusCode)
+		return nil, fmt.Errorf("HTTP request returned status %d", response.StatusCode)
 	}
 
-	if _, err = io.Copy(f, response.Body); err != nil {
-		return fmt.Errorf("copying response: %w", err)
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading response: %w", err)
 	}
-
-	if _, err = f.Write([]byte("\n")); err != nil {
-		return fmt.Errorf("writing newline: %w", err)
+	if format == "json" && !json.Valid(data) {
+		return nil, fmt.Errorf("response is not valid JSON")
 	}
-
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("syncing file: %w", err)
-	}
-
-	return nil
+	return data, nil
 }

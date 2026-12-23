@@ -1,12 +1,16 @@
 package lichess
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
 )
+
+// ErrNoToken means that no token is configured. Lichess allows anonymous
+// downloads at a lower rate, so callers can continue without a token.
+var ErrNoToken = errors.New("no API token found: set LICHESS_API_TOKEN or configure 1Password CLI")
 
 // TokenProvider defines the interface for retrieving API tokens.
 type TokenProvider interface {
@@ -39,7 +43,7 @@ func FetchAPIToken() (string, error) {
 		return strings.TrimSpace(token), nil
 	}
 
-	return "", fmt.Errorf("no API token found: set LICHESS_API_TOKEN or configure 1Password CLI")
+	return "", ErrNoToken
 }
 
 // CachingTokenProvider wraps a token fetch function with caching.

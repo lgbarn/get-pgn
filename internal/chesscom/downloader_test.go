@@ -141,9 +141,9 @@ func TestDownloader_Download(t *testing.T) {
 			wantErr:       true,
 		},
 		{
-			name:   "empty archives",
-			config: DownloadConfig{Player: "player", Format: "pgn"},
-			archives: []string{},
+			name:          "empty archives",
+			config:        DownloadConfig{Player: "player", Format: "pgn"},
+			archives:      []string{},
 			httpStatus:    http.StatusOK,
 			httpBody:      "",
 			wantSucceeded: 0,
@@ -213,6 +213,168 @@ func TestDownloader_Download_SingleFile(t *testing.T) {
 	}
 }
 
+const (
+	janURL = "https://api.chess.com/pub/player/player/games/2024/01"
+	febURL = "https://api.chess.com/pub/player/player/games/2024/02"
+)
+
+// cannedResponse is one HTTP reply. A zero status means a network error.
+type cannedResponse struct {
+	status int
+	body   string
+}
+
+func httpWithResponses(t *testing.T, responses map[string]cannedResponse) *common.MockHTTPClient {
+	t.Helper()
+	return &common.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			r, ok := responses[req.URL.String()]
+			if !ok {
+				t.Errorf("unexpected request: %s", req.URL)
+			}
+			if r.status == 0 {
+				return nil, fmt.Errorf("network error")
+			}
+			return common.NewMockResponse(r.status, r.body), nil
+		},
+	}
+}
+
+func filesWith(t *testing.T, name, content string) *common.MockFileWriter {
+	t.Helper()
+	files := common.NewMockFileWriter()
+	f, err := files.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func assertFile(t *testing.T, files *common.MockFileWriter, name, want string) {
+	t.Helper()
+	f, ok := files.Files[name]
+	if !ok {
+		t.Fatalf("file %s does not exist", name)
+	}
+	if got := f.Buffer.String(); got != want {
+		t.Errorf("%s = %q, want %q", name, got, want)
+	}
+}
+
+func TestDownloader_Download_FailedMonthKeepsExistingFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		response cannedResponse
+	}{
+		{"network error", cannedResponse{}},
+		{"rate limited", cannedResponse{status: http.StatusTooManyRequests}},
+		{"server error", cannedResponse{status: http.StatusInternalServerError}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := filesWith(t, "player_2024-01.pgn", "old games")
+			client := httpWithResponses(t, map[string]cannedResponse{janURL + "/pgn": tt.response})
+
+			_, err := NewDownloader(client, files).Download(
+				DownloadConfig{Player: "player", Format: "pgn"},
+				&MonthlyArchives{Archives: []string{janURL}})
+
+			if err == nil || err.Error() != "all 1 downloads failed" {
+				t.Errorf("Download() error = %v, want 'all 1 downloads failed'", err)
+			}
+			assertFile(t, files, "player_2024-01.pgn", "old games")
+		})
+	}
+}
+
+func TestDownloader_Download_SingleFileRerunReplacesGames(t *testing.T) {
+	files := common.NewMockFileWriter()
+	client := httpWithResponses(t, map[string]cannedResponse{
+		janURL + "/pgn": {http.StatusOK, "jan game\n"},
+		febURL + "/pgn": {http.StatusOK, "feb game\n"},
+	})
+	downloader := NewDownloader(client, files)
+	config := DownloadConfig{Player: "player", Format: "pgn", SingleFile: true}
+	archives := &MonthlyArchives{Archives: []string{janURL, febURL}}
+
+	for run := 1; run <= 2; run++ {
+		if _, err := downloader.Download(config, archives); err != nil {
+			t.Fatalf("run %d: Download() error = %v", run, err)
+		}
+		assertFile(t, files, "player.pgn", "jan game\n\nfeb game\n\n")
+	}
+}
+
+func TestDownloader_Download_SingleFileJSONMergesMonths(t *testing.T) {
+	files := common.NewMockFileWriter()
+	client := httpWithResponses(t, map[string]cannedResponse{
+		janURL: {http.StatusOK, `{"games":[{"id":1},{"id":2}]}`},
+		febURL: {http.StatusOK, `{"games":[{"id":3}]}`},
+	})
+
+	_, err := NewDownloader(client, files).Download(
+		DownloadConfig{Player: "player", Format: "json", SingleFile: true},
+		&MonthlyArchives{Archives: []string{janURL, febURL}})
+
+	if err != nil {
+		t.Fatalf("Download() error = %v", err)
+	}
+	assertFile(t, files, "player.json", `{"games":[{"id":1},{"id":2},{"id":3}]}`+"\n")
+}
+
+func TestDownloader_Download_SingleFileFailedMonth(t *testing.T) {
+	tests := []struct {
+		name        string
+		format      string
+		responses   map[string]cannedResponse
+		file        string
+		partialFile string
+		wantPartial string
+	}{
+		{
+			name:   "pgn month with network error",
+			format: "pgn",
+			responses: map[string]cannedResponse{
+				janURL + "/pgn": {http.StatusOK, "jan game\n"},
+				febURL + "/pgn": {},
+			},
+			file:        "player.pgn",
+			partialFile: "player.partial.pgn",
+			wantPartial: "jan game\n\n",
+		},
+		{
+			name:   "json month with invalid JSON",
+			format: "json",
+			responses: map[string]cannedResponse{
+				janURL: {http.StatusOK, `{"games":[{"id":1}]}`},
+				febURL: {http.StatusOK, `{"games":[`},
+			},
+			file:        "player.json",
+			partialFile: "player.partial.json",
+			wantPartial: `{"games":[{"id":1}]}` + "\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := filesWith(t, tt.file, "old games")
+
+			_, err := NewDownloader(httpWithResponses(t, tt.responses), files).Download(
+				DownloadConfig{Player: "player", Format: tt.format, SingleFile: true},
+				&MonthlyArchives{Archives: []string{janURL, febURL}})
+
+			want := "1 of 2 downloads failed: " + tt.file + " was not changed, other months are in " + tt.partialFile
+			if err == nil || err.Error() != want {
+				t.Errorf("Download() error = %v, want %q", err, want)
+			}
+			assertFile(t, files, tt.file, "old games")
+			assertFile(t, files, tt.partialFile, tt.wantPartial)
+		})
+	}
+}
+
 func TestDownloader_Download_ValidationError(t *testing.T) {
 	mockHTTP := &common.MockHTTPClient{
 		DoFunc: func(req *http.Request) (*http.Response, error) {
@@ -265,8 +427,8 @@ func TestDownloader_Download_FileWriteError(t *testing.T) {
 		},
 	}
 	mockFiles := &common.MockFileWriter{
-		CreateErr: fmt.Errorf("disk full"),
-		Files:     make(map[string]*common.MockWriteSyncCloser),
+		ReplaceErr: fmt.Errorf("disk full"),
+		Files:      make(map[string]*common.MockWriteSyncCloser),
 	}
 
 	downloader := NewDownloader(mockHTTP, mockFiles)

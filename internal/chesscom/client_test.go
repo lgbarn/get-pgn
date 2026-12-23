@@ -10,12 +10,12 @@ import (
 
 func TestClient_GetArchives(t *testing.T) {
 	tests := []struct {
-		name       string
-		player     string
-		statusCode int
-		body       string
-		wantURLs   int
-		wantErr    bool
+		name        string
+		player      string
+		statusCode  int
+		body        string
+		wantURLs    int
+		wantErr     bool
 		errContains string
 	}{
 		{
@@ -35,35 +35,35 @@ func TestClient_GetArchives(t *testing.T) {
 			wantErr:    false,
 		},
 		{
-			name:       "player not found",
-			player:     "nonexistent",
-			statusCode: http.StatusNotFound,
-			body:       "",
-			wantErr:    true,
+			name:        "player not found",
+			player:      "nonexistent",
+			statusCode:  http.StatusNotFound,
+			body:        "",
+			wantErr:     true,
 			errContains: "not found",
 		},
 		{
-			name:       "rate limited",
-			player:     "player",
-			statusCode: http.StatusTooManyRequests,
-			body:       "",
-			wantErr:    true,
+			name:        "rate limited",
+			player:      "player",
+			statusCode:  http.StatusTooManyRequests,
+			body:        "",
+			wantErr:     true,
 			errContains: "429",
 		},
 		{
-			name:       "server error",
-			player:     "player",
-			statusCode: http.StatusInternalServerError,
-			body:       "",
-			wantErr:    true,
+			name:        "server error",
+			player:      "player",
+			statusCode:  http.StatusInternalServerError,
+			body:        "",
+			wantErr:     true,
 			errContains: "500",
 		},
 		{
-			name:       "invalid JSON",
-			player:     "player",
-			statusCode: http.StatusOK,
-			body:       `{invalid`,
-			wantErr:    true,
+			name:        "invalid JSON",
+			player:      "player",
+			statusCode:  http.StatusOK,
+			body:        `{invalid`,
+			wantErr:     true,
 			errContains: "parsing",
 		},
 	}

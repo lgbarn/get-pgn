@@ -27,6 +27,3 @@ const LichessTimeout = 10 * time.Minute
 
 // ChessComUserAgent is the User-Agent header required by Chess.com API.
 const ChessComUserAgent = "get-pgn/1.0 (github.com/lgbarn/get-pgn)"
-
-// LichessUserAgent is the User-Agent header for Lichess API.
-const LichessUserAgent = "get-li-pgn/1.0 (github.com/lgbarn/get-pgn)"

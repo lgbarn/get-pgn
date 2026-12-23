@@ -2,9 +2,11 @@ package lichess
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/lgbarn/get-pgn/internal/common"
 )
@@ -120,8 +122,8 @@ func TestDownloader_DownloadGames(t *testing.T) {
 				if result.GameCount != tt.wantGames {
 					t.Errorf("GameCount = %d, want %d", result.GameCount, tt.wantGames)
 				}
-				if result.Filename != tt.player+".pgn" {
-					t.Errorf("Filename = %q, want %q", result.Filename, tt.player+".pgn")
+				if result.Filename != tt.player+"_lichess.pgn" {
+					t.Errorf("Filename = %q, want %q", result.Filename, tt.player+"_lichess.pgn")
 				}
 			}
 		})
@@ -185,6 +187,87 @@ func TestDownloader_DownloadGames_TokenError(t *testing.T) {
 	}
 }
 
+func TestDownloader_DownloadGames_NoTokenIsAnonymous(t *testing.T) {
+	const body = "[Event \"Game 1\"]\n\n1. e4 e5 *\n"
+	mockHTTP := &common.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			if auth, ok := req.Header["Authorization"]; ok {
+				t.Errorf("Authorization = %q, want no header", auth)
+			}
+			return common.NewMockResponse(http.StatusOK, body), nil
+		},
+	}
+	mockFiles := common.NewMockFileWriter()
+	mockToken := &MockTokenProvider{Err: ErrNoToken}
+
+	downloader := NewDownloader(mockHTTP, mockFiles, mockToken)
+	if _, err := downloader.DownloadGames("player", ExportOptions{}); err != nil {
+		t.Fatalf("DownloadGames() error = %v", err)
+	}
+	if got := mockFiles.Files["player_lichess.pgn"].Buffer.String(); got != body {
+		t.Errorf("player_lichess.pgn = %q, want %q", got, body)
+	}
+}
+
+func TestDownloader_DownloadGames_ConnectionLost(t *testing.T) {
+	const game1 = "[Event \"Game 1\"]\n\n1. e4 e5 *\n\n\n"
+	tests := []struct {
+		name        string
+		received    string
+		wantErr     string
+		wantPartial string // empty means no partial file
+	}{
+		{
+			name:     "before the first complete game",
+			received: "[Event \"Game 1\"]\n\n1. e4",
+			wantErr:  "reading response: unexpected EOF: player_lichess.pgn was not changed",
+		},
+		{
+			name:        "during the second game",
+			received:    game1 + "[Event \"Game 2\"]\n\n1. d4",
+			wantErr:     "reading response: unexpected EOF: player_lichess.pgn was not changed, 1 games are in player_lichess.partial.pgn",
+			wantPartial: game1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockHTTP := &common.MockHTTPClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					response := common.NewMockResponse(http.StatusOK, "")
+					response.Body = io.NopCloser(io.MultiReader(
+						strings.NewReader(tt.received), iotest.ErrReader(io.ErrUnexpectedEOF)))
+					return response, nil
+				},
+			}
+			files := common.NewMockFileWriter()
+			old, err := files.Create("player_lichess.pgn")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := old.Write([]byte("old games")); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = NewDownloader(mockHTTP, files, &MockTokenProvider{Token: "token"}).
+				DownloadGames("player", ExportOptions{})
+
+			if err == nil || err.Error() != tt.wantErr {
+				t.Errorf("DownloadGames() error = %v, want %q", err, tt.wantErr)
+			}
+			if got := files.Files["player_lichess.pgn"].Buffer.String(); got != "old games" {
+				t.Errorf("player_lichess.pgn = %q, want %q", got, "old games")
+			}
+			partial, ok := files.Files["player_lichess.partial.pgn"]
+			if ok != (tt.wantPartial != "") {
+				t.Fatalf("partial file exists = %v, want %v", ok, tt.wantPartial != "")
+			}
+			if ok && partial.Buffer.String() != tt.wantPartial {
+				t.Errorf("partial file = %q, want %q", partial.Buffer.String(), tt.wantPartial)
+			}
+		})
+	}
+}
+
 func TestDownloader_DownloadGames_HTTPError(t *testing.T) {
 	mockHTTP := &common.MockHTTPClient{
 		DoFunc: func(req *http.Request) (*http.Response, error) {
@@ -212,8 +295,8 @@ func TestDownloader_DownloadGames_FileError(t *testing.T) {
 		},
 	}
 	mockFiles := &common.MockFileWriter{
-		CreateErr: fmt.Errorf("disk full"),
-		Files:     make(map[string]*common.MockWriteSyncCloser),
+		ReplaceErr: fmt.Errorf("disk full"),
+		Files:      make(map[string]*common.MockWriteSyncCloser),
 	}
 	mockToken := &MockTokenProvider{Token: "token"}
 
@@ -223,7 +306,7 @@ func TestDownloader_DownloadGames_FileError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "opening file") {
-		t.Errorf("error = %q, want to contain 'opening file'", err.Error())
+	if !strings.Contains(err.Error(), "writing file") {
+		t.Errorf("error = %q, want to contain 'writing file'", err.Error())
 	}
 }

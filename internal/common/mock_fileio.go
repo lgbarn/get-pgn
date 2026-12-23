@@ -48,9 +48,9 @@ func (m *MockWriteSyncCloser) Synced() bool {
 
 // MockFileWriter implements FileWriter for testing.
 type MockFileWriter struct {
-	Files     map[string]*MockWriteSyncCloser
-	CreateErr error
-	AppendErr error
+	Files      map[string]*MockWriteSyncCloser
+	CreateErr  error
+	ReplaceErr error
 }
 
 // NewMockFileWriter creates a new mock file writer.
@@ -69,15 +69,13 @@ func (m *MockFileWriter) Create(filename string) (WriteSyncCloser, error) {
 	return mock, nil
 }
 
-func (m *MockFileWriter) Append(filename string) (WriteSyncCloser, error) {
-	if m.AppendErr != nil {
-		return nil, m.AppendErr
-	}
-	// Check if file exists in mock, otherwise create new
-	if existing, ok := m.Files[filename]; ok {
-		return existing, nil
+// Replace stores data as the content of filename.
+func (m *MockFileWriter) Replace(filename string, data []byte) error {
+	if m.ReplaceErr != nil {
+		return m.ReplaceErr
 	}
 	mock := NewMockWriteSyncCloser()
+	mock.Buffer.Write(data)
 	m.Files[filename] = mock
-	return mock, nil
+	return nil
 }

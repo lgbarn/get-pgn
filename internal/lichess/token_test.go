@@ -1,6 +1,7 @@
 package lichess
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -49,19 +50,13 @@ func TestFetchAPIToken_EnvVar(t *testing.T) {
 }
 
 func TestFetchAPIToken_Missing(t *testing.T) {
-	// Save and restore original env var
-	original := os.Getenv("LICHESS_API_TOKEN")
-	defer os.Setenv("LICHESS_API_TOKEN", original)
+	t.Setenv("LICHESS_API_TOKEN", "")
+	t.Setenv("PATH", "") // hide the 1Password CLI
 
-	// Clear the env var
-	os.Unsetenv("LICHESS_API_TOKEN")
-
-	// This will fail if 1Password is not installed or not configured
-	// We expect an error in CI environments
 	_, err := FetchAPIToken()
-	// We just verify the function runs without panic
-	// If 1Password is installed, it might succeed
-	_ = err
+	if !errors.Is(err, ErrNoToken) {
+		t.Errorf("FetchAPIToken() error = %v, want ErrNoToken", err)
+	}
 }
 
 func TestCachingTokenProvider(t *testing.T) {

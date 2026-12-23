@@ -2,6 +2,8 @@ package lichess
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,13 +48,16 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		return nil, fmt.Errorf("invalid options: %w", err)
 	}
 
-	// Get API token
+	// Get API token. A missing token is not an error: use anonymous access.
 	token, err := d.tokenProvider.GetToken()
-	if err != nil {
+	if errors.Is(err, ErrNoToken) {
+		fmt.Println("No Lichess API token found. Using anonymous access (lower rate limit).")
+	} else if err != nil {
 		return nil, fmt.Errorf("getting API token: %w", err)
 	}
 
-	filename := player + ".pgn"
+	// The suffix prevents a conflict with the Chess.com file for the same name.
+	filename := player + "_lichess.pgn"
 	apiURL := BuildAPIURL(player, opts)
 
 	// Create HTTP request with authorization
@@ -60,7 +65,9 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", "application/x-chess-pgn")
 
 	response, err := d.httpClient.Do(req)
@@ -83,13 +90,6 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		return nil, fmt.Errorf("HTTP request returned status %d", response.StatusCode)
 	}
 
-	// Create output file
-	f, err := d.fileWriter.Create(filename)
-	if err != nil {
-		return nil, fmt.Errorf("opening file %s: %w", filename, err)
-	}
-	defer f.Close()
-
 	fmt.Printf("Downloading games for %s to %s...\n", player, filename)
 	if opts.Max > 0 {
 		fmt.Printf("  Max games: %d\n", opts.Max)
@@ -101,6 +101,9 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		fmt.Printf("  Rated: %s\n", opts.Rated)
 	}
 
+	// Hold the games in memory until the download is complete. The rate limit
+	// and LichessTimeout keep the size small.
+	var games bytes.Buffer
 	reader := bufio.NewReader(response.Body)
 	lineCount := 0
 	gameCount := 0
@@ -109,20 +112,13 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				// Write any remaining data
-				if line != "" {
-					if _, err := f.Write([]byte(line)); err != nil {
-						return nil, fmt.Errorf("writing final line: %w", err)
-					}
-				}
+				games.WriteString(line) // a last line without a newline
 				break
 			}
-			return nil, fmt.Errorf("reading response: %w", err)
+			return nil, d.savePartial(player, filename, games.Bytes(), gameCount, err)
 		}
 
-		if _, err := f.Write([]byte(line)); err != nil {
-			return nil, fmt.Errorf("writing to file: %w", err)
-		}
+		games.WriteString(line)
 		lineCount++
 
 		// Count games (each game starts with [Event)
@@ -136,8 +132,8 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		}
 	}
 
-	if err := f.Sync(); err != nil {
-		return nil, fmt.Errorf("syncing file: %w", err)
+	if err := d.fileWriter.Replace(filename, games.Bytes()); err != nil {
+		return nil, fmt.Errorf("writing file %s: %w", filename, err)
 	}
 
 	fmt.Printf("Done! Downloaded %d games (%d lines) to %s\n", gameCount, lineCount, filename)
@@ -146,4 +142,21 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		LineCount: lineCount,
 		Filename:  filename,
 	}, nil
+}
+
+// savePartial handles a download that stopped early. It saves the complete
+// games to a separate file and does not change the older file.
+func (d *Downloader) savePartial(player, filename string, games []byte, gameCount int, readErr error) error {
+	err := fmt.Errorf("reading response: %w: %s was not changed", readErr, filename)
+
+	// The last game can be incomplete, so remove it.
+	end := bytes.LastIndex(games, []byte("\n[Event ")) + 1
+	if end == 0 {
+		return err
+	}
+	partial := player + "_lichess.partial.pgn"
+	if writeErr := d.fileWriter.Replace(partial, games[:end]); writeErr != nil {
+		return fmt.Errorf("%w, writing %s failed: %w", err, partial, writeErr)
+	}
+	return fmt.Errorf("%w, %d games are in %s", err, gameCount-1, partial)
 }

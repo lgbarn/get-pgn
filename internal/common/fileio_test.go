@@ -1,6 +1,7 @@
 package common
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,35 +55,53 @@ func TestOSFileWriter_Create(t *testing.T) {
 	}
 }
 
-func TestOSFileWriter_Append(t *testing.T) {
-	tmpDir := t.TempDir()
-	filename := filepath.Join(tmpDir, "append.txt")
-
-	fw := &OSFileWriter{}
-
-	// First write
-	f1, err := fw.Create(filename)
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
+func TestOSFileWriter_Replace(t *testing.T) {
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "games.pgn")
+	if err := os.WriteFile(filename, []byte("old content"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	f1.Write([]byte("first"))
-	f1.Close()
 
-	// Append
-	f2, err := fw.Append(filename)
-	if err != nil {
-		t.Fatalf("Append() error = %v", err)
+	if err := (&OSFileWriter{}).Replace(filename, []byte("new")); err != nil {
+		t.Fatalf("Replace() error = %v", err)
 	}
-	f2.Write([]byte("second"))
-	f2.Close()
 
-	// Verify
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
+		t.Fatal(err)
 	}
-	if string(data) != "firstsecond" {
-		t.Errorf("file content = %q, want %q", string(data), "firstsecond")
+	if string(data) != "new" {
+		t.Errorf("file content = %q, want %q", data, "new")
+	}
+	info, err := os.Stat(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0600 {
+		t.Errorf("file permissions = %o, want 600", perm)
+	}
+}
+
+func TestOSFileWriter_Replace_RemovesTempFileOnError(t *testing.T) {
+	dir := t.TempDir()
+	// A rename onto a directory fails after the temporary file is written.
+	target := filepath.Join(dir, "games.pgn")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	err := (&OSFileWriter{}).Replace(target, []byte("new"))
+
+	var linkErr *os.LinkError
+	if !errors.As(err, &linkErr) {
+		t.Fatalf("Replace() error = %v, want a rename error", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "games.pgn" {
+		t.Errorf("directory entries = %v, want only games.pgn", entries)
 	}
 }
 
