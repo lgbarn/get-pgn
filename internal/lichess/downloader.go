@@ -6,12 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lgbarn/get-pgn/internal/common"
 	"github.com/lgbarn/get-pgn/pkg/validation"
 )
+
+// updateOverlap is how far before the newest game an update starts. The since
+// option uses the start of a game, so a slow game can appear later than others.
+const updateOverlap = 30 * 24 * time.Hour
 
 // Downloader handles downloading games from Lichess.
 type Downloader struct {
@@ -57,7 +64,22 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 	}
 
 	// The suffix prevents a conflict with the Chess.com file for the same name.
-	filename := player + "_lichess.pgn"
+	filename := filepath.Join(opts.OutputDir, player+"_lichess.pgn")
+
+	var old [][]byte // the games of the file to update
+	if opts.Update {
+		if old, err = d.readGames(filename); err != nil {
+			return nil, err
+		}
+		if len(old) > 0 {
+			newest, err := common.NewestDate(old, "UTCDate", "Date")
+			if err != nil {
+				return nil, fmt.Errorf("cannot update %s: %w", filename, err)
+			}
+			fmt.Printf("Updating %s, newest game is from %s\n", filename, newest.Format(time.DateOnly))
+			opts.Since = max(newest.Add(-updateOverlap).UnixMilli(), 1)
+		}
+	}
 	apiURL := BuildAPIURL(player, opts)
 
 	// Create HTTP request with authorization
@@ -114,7 +136,7 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 				games.WriteString(line) // a last line without a newline
 				break
 			}
-			return nil, d.savePartial(player, filename, games.Bytes(), gameCount, opts.standardOnly(), err)
+			return nil, d.savePartial(filepath.Join(opts.OutputDir, player+"_lichess.partial.pgn"), filename, games.Bytes(), gameCount, opts.standardOnly(), err)
 		}
 
 		games.WriteString(line)
@@ -147,18 +169,45 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		fmt.Printf("No games found, %s was not changed\n", filename)
 		return &DownloadResult{Filename: filename}, nil
 	}
+	if len(old) > 0 {
+		games := common.MergeGames(old, common.SplitGames(data), gameKey, opts.Sort != "dateAsc")
+		fmt.Printf("  Added %d new games\n", common.CountNew(games, old, gameKey))
+		data = common.JoinGames(games)
+		gameCount = len(games)
+	}
 	lineCount := bytes.Count(data, []byte("\n"))
 
 	if err := d.fileWriter.Replace(filename, data); err != nil {
 		return nil, fmt.Errorf("writing file %s: %w", filename, err)
 	}
 
-	fmt.Printf("Done! Downloaded %d games (%d lines) to %s\n", gameCount, lineCount, filename)
+	if len(old) > 0 {
+		fmt.Printf("Done! %s has %d games (%d lines)\n", filename, gameCount, lineCount)
+	} else {
+		fmt.Printf("Done! Downloaded %d games (%d lines) to %s\n", gameCount, lineCount, filename)
+	}
 	return &DownloadResult{
 		GameCount: gameCount,
 		LineCount: lineCount,
 		Filename:  filename,
 	}, nil
+}
+
+// readGames returns the games in filename, or none if it does not exist.
+func (d *Downloader) readGames(filename string) ([][]byte, error) {
+	data, err := d.fileWriter.ReadFile(filename)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return common.SplitGames(data), err
+}
+
+// gameKey identifies a game. The Site tag has the address of the game.
+func gameKey(game []byte) string {
+	if site := common.Tag(game, "Site"); strings.HasPrefix(site, "https://lichess.org/") {
+		return site
+	}
+	return string(game)
 }
 
 // firstGames returns the first n games.
@@ -196,7 +245,7 @@ func removeVariants(games []byte) (standard []byte, skipped int) {
 
 // savePartial handles a download that stopped early. It saves the complete
 // games to a separate file and does not change the older file.
-func (d *Downloader) savePartial(player, filename string, games []byte, gameCount int, standardOnly bool, readErr error) error {
+func (d *Downloader) savePartial(partial, filename string, games []byte, gameCount int, standardOnly bool, readErr error) error {
 	err := fmt.Errorf("reading response: %w: %s was not changed", readErr, filename)
 
 	// The last game can be incomplete, so remove it.
@@ -214,7 +263,6 @@ func (d *Downloader) savePartial(player, filename string, games []byte, gameCoun
 			return err
 		}
 	}
-	partial := player + "_lichess.partial.pgn"
 	if writeErr := d.fileWriter.Replace(partial, games); writeErr != nil {
 		return fmt.Errorf("%w, writing %s failed: %w", err, partial, writeErr)
 	}

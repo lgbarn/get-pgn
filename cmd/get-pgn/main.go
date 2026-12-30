@@ -9,6 +9,9 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
+
+	"github.com/lgbarn/get-pgn/internal/common"
 )
 
 // version can be set at build time with -ldflags. If it is empty, the tool
@@ -96,6 +99,44 @@ func parseFlags(flags *flag.FlagSet, args []string, stderr io.Writer) (code int,
 		return fail(stderr, fmt.Errorf("unexpected argument %q", flags.Arg(0))), true
 	}
 	return 0, false
+}
+
+// sleep waits between attempts. Tests replace it.
+var sleep = time.Sleep
+
+// splitTypes splits a list such as "blitz,rapid".
+func splitTypes(list string) []string {
+	if list == "" {
+		return nil
+	}
+	return strings.Split(strings.ReplaceAll(list, " ", ""), ",")
+}
+
+// parseDates parses the -since and -until options. An empty date gives 0.
+func parseDates(since, until string) (from, to int64, err error) {
+	if since != "" {
+		if from, err = common.ParseDate(since); err != nil {
+			return 0, 0, fmt.Errorf("invalid -since date: %w", err)
+		}
+	}
+	if until != "" {
+		if to, err = common.ParseDate(until); err != nil {
+			return 0, 0, fmt.Errorf("invalid -until date: %w", err)
+		}
+	}
+	return from, to, nil
+}
+
+// makeOutputDir creates the output folder before the download starts, so that a
+// problem with the folder does not waste a long download.
+func makeOutputDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("output folder: %w", err)
+	}
+	return nil
 }
 
 func fail(stderr io.Writer, err error) int {

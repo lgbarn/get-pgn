@@ -3,11 +3,14 @@ package chesscom
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lgbarn/get-pgn/internal/common"
 	"github.com/lgbarn/get-pgn/pkg/validation"
@@ -16,6 +19,16 @@ import (
 // AllMonths indicates downloading all available months.
 const AllMonths = 9999
 
+// errRateLimited means that the site still refuses requests after all attempts.
+var errRateLimited = errors.New("rate limited (429) - wait and retry")
+
+// validTimeClasses contains the game types of Chess.com.
+var validTimeClasses = []string{"bullet", "blitz", "rapid", "daily"}
+
+// archiveMargin allows for small differences between the end time of a game and
+// the month in which Chess.com lists it.
+const archiveMargin = 24 * time.Hour
+
 // DownloadConfig contains all configuration for downloading games.
 type DownloadConfig struct {
 	Player      string // Player username (validated)
@@ -23,6 +36,25 @@ type DownloadConfig struct {
 	SingleFile  bool   // Combine all games into one file
 	Format      string // "pgn" or "json"
 	Standard    bool   // Leave out variant games, such as Chess960
+	OutputDir   string // Folder for the files (empty = current folder)
+	Update      bool   // Download only what the existing files do not have
+
+	Since int64    // Only games that ended at or after this time (Unix milliseconds)
+	Until int64    // Only games that ended before this time (Unix milliseconds)
+	Vs    string   // Only games against this opponent
+	Color string   // "white" or "black"
+	Rated string   // "true" for rated only, "false" for casual only
+	Types []string // Only these time classes, such as "blitz"
+}
+
+// filtered reports whether options other than Standard select the games.
+func (c *DownloadConfig) filtered() bool {
+	return c.Since > 0 || c.Until > 0 || c.Vs != "" || c.Color != "" || c.Rated != "" || len(c.Types) > 0
+}
+
+// path returns the location of an output file.
+func (c *DownloadConfig) path(name string) string {
+	return filepath.Join(c.OutputDir, name+c.GetExtension())
 }
 
 // Validate checks that the config is valid.
@@ -38,6 +70,31 @@ func (c *DownloadConfig) Validate() error {
 	}
 	if c.MonthsLimit < 0 {
 		return fmt.Errorf("invalid number of months %d, must not be negative", c.MonthsLimit)
+	}
+	if c.Vs != "" {
+		if err := validation.ValidatePlayer(c.Vs); err != nil {
+			return fmt.Errorf("invalid opponent: %w", err)
+		}
+	}
+	if c.Color != "" && c.Color != "white" && c.Color != "black" {
+		return fmt.Errorf("invalid color: %s (use 'white' or 'black')", c.Color)
+	}
+	if c.Rated != "" && c.Rated != "true" && c.Rated != "false" {
+		return fmt.Errorf("invalid rated value: must be 'true' or 'false'")
+	}
+	for _, t := range c.Types {
+		if !slices.Contains(validTimeClasses, t) {
+			return fmt.Errorf("invalid game type: %q (valid: %s)", t, strings.Join(validTimeClasses, ", "))
+		}
+	}
+	if c.Since > 0 && c.Until > 0 && c.Since >= c.Until {
+		return fmt.Errorf("invalid dates: since must be earlier than until")
+	}
+	if c.Update && (c.Since > 0 || c.Until > 0) {
+		return fmt.Errorf("update cannot be used with since or until")
+	}
+	if c.Update && c.SingleFile && c.MonthsLimit > 0 && c.MonthsLimit != AllMonths {
+		return fmt.Errorf("update of a single file cannot be used with a number of months")
 	}
 	return nil
 }
@@ -80,9 +137,24 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 		urls = GetLastN(config.MonthsLimit, urls)
 	}
 
+	urls = monthsBetween(urls, config.Since, config.Until)
+
+	var old []byte // the single file to update
+	if config.Update {
+		var err error
+		if config.SingleFile {
+			urls, old, err = d.monthsAfterFile(config, urls)
+		} else {
+			urls, err = d.monthsToRefresh(config, urls)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var months [][]byte // months for single file mode, written after the loop
 
-	for _, archiveURL := range urls {
+	for i, archiveURL := range urls {
 		year, month, err := ParseArchiveURL(archiveURL)
 		if err != nil {
 			fmt.Printf("Warning: %v, skipping archive\n", err)
@@ -92,7 +164,13 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 
 		fmt.Printf("Downloading games from %s/%s for %s\n", month, year, config.Player)
 
-		data, err := d.fetchMonth(archiveURL, config)
+		data, games, err := d.fetchMonth(archiveURL, config)
+		if errors.Is(err, errRateLimited) {
+			// The client already waited, so more requests are not useful.
+			fmt.Printf("Error downloading archive: %v\n", err)
+			result.Failed += len(urls) - i
+			break
+		}
 		if err != nil {
 			fmt.Printf("Error downloading archive: %v\n", err)
 			result.Failed++
@@ -105,7 +183,12 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 			continue
 		}
 
-		filename := fmt.Sprintf("%s_%s-%s%s", config.Player, year, month, config.GetExtension())
+		if config.filtered() && games == 0 {
+			result.Succeeded++
+			continue
+		}
+
+		filename := config.path(monthName(config.Player, year, month))
 		if err := d.fileWriter.Replace(filename, append(data, '\n')); err != nil {
 			fmt.Printf("Error writing %s: %v\n", filename, err)
 			result.Failed++
@@ -120,20 +203,21 @@ func (d *Downloader) Download(config DownloadConfig, archive Archive) (*common.D
 		return result, fmt.Errorf("all %d downloads failed", result.Failed)
 	}
 	if len(months) > 0 {
-		return result, d.writeSingleFile(config, months, result)
+		return result, d.writeSingleFile(config, months, old, result)
 	}
 	return result, nil
 }
 
 // writeSingleFile combines the months into one file. If a month failed, it
-// writes a separate partial file, so that a complete older file is not lost.
-func (d *Downloader) writeSingleFile(config DownloadConfig, months [][]byte, result *common.DownloadResult) error {
+// writes a separate partial file, so that a complete older file is not lost. The
+// games are added to the games in old, if there are any.
+func (d *Downloader) writeSingleFile(config DownloadConfig, months [][]byte, old []byte, result *common.DownloadResult) error {
 	combined, err := combineMonths(months, config.Format)
 	if err != nil {
 		return err
 	}
 
-	filename := config.Player + config.GetExtension()
+	filename := config.path(config.Player)
 	if combined == nil && result.Failed == 0 {
 		fmt.Printf("No games found, %s was not changed\n", filename)
 		return nil
@@ -144,7 +228,13 @@ func (d *Downloader) writeSingleFile(config DownloadConfig, months [][]byte, res
 			return fmt.Errorf("%d of %d downloads failed: %s was not changed, the other months have no games",
 				result.Failed, result.Failed+result.Succeeded, filename)
 		}
-		target = config.Player + ".partial" + config.GetExtension()
+		target = config.path(config.Player + ".partial")
+	} else if len(old) > 0 {
+		var added int
+		if combined, added, err = mergeFile(old, combined, config.Format); err != nil {
+			return err
+		}
+		fmt.Printf("Added %d new games\n", added)
 	}
 	if err := d.fileWriter.Replace(target, combined); err != nil {
 		return fmt.Errorf("writing %s: %w", target, err)
@@ -201,55 +291,94 @@ func combineMonths(months [][]byte, format string) ([]byte, error) {
 	return append(combined, '\n'), nil
 }
 
-// fetchMonth downloads one month and removes variant games if necessary.
-func (d *Downloader) fetchMonth(archiveURL string, config DownloadConfig) ([]byte, error) {
-	if !config.Standard {
-		return d.fetchArchive(d.buildDownloadURL(archiveURL, config.Format), config.Format)
+// fetchMonth downloads one month and selects the games that the config asks for.
+// The number of games is known only if there is something to select, else -1.
+func (d *Downloader) fetchMonth(archiveURL string, config DownloadConfig) (data []byte, games int, err error) {
+	if !config.Standard && !config.filtered() {
+		data, err = d.fetchArchive(d.buildDownloadURL(archiveURL, config.Format), config.Format)
+		return data, -1, err
 	}
 
 	// Only the JSON document names the rules of every game. The PGN of some
 	// variants, such as odds chess, has no Variant tag.
-	data, err := d.fetchArchive(archiveURL, "json")
+	data, err = d.fetchArchive(archiveURL, "json")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return standardGames(data, config.Format)
+	return selectGames(data, config)
 }
 
-// standardGames removes variant games from a JSON month and returns the other
-// games in the given format.
-func standardGames(data []byte, format string) ([]byte, error) {
+// game has the fields of a Chess.com game that the options use.
+type game struct {
+	PGN       string `json:"pgn"`
+	Rules     string `json:"rules"`
+	EndTime   int64  `json:"end_time"` // Unix seconds
+	Rated     bool   `json:"rated"`
+	TimeClass string `json:"time_class"`
+	White     player `json:"white"`
+	Black     player `json:"black"`
+}
+
+type player struct {
+	Username string `json:"username"`
+}
+
+// matches reports whether the game passes the filters of the config.
+func (g *game) matches(c *DownloadConfig) bool {
+	color, opponent := "white", g.Black.Username
+	if !strings.EqualFold(g.White.Username, c.Player) {
+		color, opponent = "black", g.White.Username
+	}
+	end := g.EndTime * 1000
+	return (c.Since == 0 || end >= c.Since) &&
+		(c.Until == 0 || end < c.Until) &&
+		(c.Vs == "" || strings.EqualFold(opponent, c.Vs)) &&
+		(c.Color == "" || color == c.Color) &&
+		(c.Rated == "" || g.Rated == (c.Rated == "true")) &&
+		(len(c.Types) == 0 || slices.Contains(c.Types, g.TimeClass))
+}
+
+// selectGames removes variant games and games that do not pass the filters from
+// a JSON month. It returns the other games in the format of the config.
+func selectGames(data []byte, config DownloadConfig) (selected []byte, count int, err error) {
 	var month monthlyGames
 	if err := json.Unmarshal(data, &month); err != nil {
-		return nil, fmt.Errorf("parsing games: %w", err)
+		return nil, 0, fmt.Errorf("parsing games: %w", err)
 	}
 
-	standard := monthlyGames{Games: []json.RawMessage{}}
+	kept := monthlyGames{Games: []json.RawMessage{}}
 	var pgns []string
+	variants := 0
 	for _, raw := range month.Games {
-		var game struct {
-			PGN   string `json:"pgn"`
-			Rules string `json:"rules"`
+		var g game
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return nil, 0, fmt.Errorf("parsing game: %w", err)
 		}
-		if err := json.Unmarshal(raw, &game); err != nil {
-			return nil, fmt.Errorf("parsing game: %w", err)
+		if config.Standard && g.Rules != "chess" {
+			variants++
+			continue
 		}
-		if game.Rules == "chess" {
-			standard.Games = append(standard.Games, raw)
-			if game.PGN != "" {
-				pgns = append(pgns, game.PGN)
-			}
+		if !g.matches(&config) {
+			continue
+		}
+		kept.Games = append(kept.Games, raw)
+		if g.PGN != "" {
+			pgns = append(pgns, g.PGN)
 		}
 	}
-	if skipped := len(month.Games) - len(standard.Games); skipped > 0 {
-		fmt.Printf("  Left out %d variant games\n", skipped)
+	if variants > 0 {
+		fmt.Printf("  Left out %d variant games\n", variants)
+	}
+	if config.filtered() {
+		fmt.Printf("  %d games match\n", len(kept.Games))
 	}
 
-	if format == "json" {
-		return json.Marshal(standard)
+	if config.Format == "json" {
+		selected, err = json.Marshal(kept)
+		return selected, len(kept.Games), err
 	}
 	slices.Reverse(pgns) // the PGN endpoint lists the newest game first
-	return []byte(strings.Join(pgns, "\n\n")), nil
+	return []byte(strings.Join(pgns, "\n\n")), len(kept.Games), nil
 }
 
 func (d *Downloader) buildDownloadURL(archiveURL, format string) string {
@@ -279,7 +408,7 @@ func (d *Downloader) fetchArchive(url, format string) ([]byte, error) {
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusTooManyRequests {
-		return nil, fmt.Errorf("rate limited (429) - wait and retry")
+		return nil, errRateLimited
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP request returned status %d", response.StatusCode)

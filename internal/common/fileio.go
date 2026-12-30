@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // WriteSyncCloser combines Writer, Syncer, and Closer interfaces.
@@ -20,6 +21,12 @@ type FileWriter interface {
 	// Replace writes data to filename in one step. If it returns an error,
 	// an existing file keeps its old content.
 	Replace(filename string, data []byte) error
+	// ReadFile returns the content of filename. If the file does not exist,
+	// the error is fs.ErrNotExist.
+	ReadFile(filename string) ([]byte, error)
+	// ModTime returns the time of the last change to filename. If the file
+	// does not exist, the error is fs.ErrNotExist.
+	ModTime(filename string) (time.Time, error)
 }
 
 // OSFileWriter implements FileWriter using the OS filesystem.
@@ -28,6 +35,20 @@ type OSFileWriter struct{}
 // Create creates a new file with secure permissions (0600).
 func (f *OSFileWriter) Create(filename string) (WriteSyncCloser, error) {
 	return os.OpenFile(filename, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+}
+
+// ReadFile returns the content of filename.
+func (f *OSFileWriter) ReadFile(filename string) ([]byte, error) {
+	return os.ReadFile(filename)
+}
+
+// ModTime returns the time of the last change to filename.
+func (f *OSFileWriter) ModTime(filename string) (time.Time, error) {
+	info, err := os.Stat(filename)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
 }
 
 // Replace writes data to a temporary file in the same directory, then renames

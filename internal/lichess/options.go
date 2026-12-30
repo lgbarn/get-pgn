@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/lgbarn/get-pgn/pkg/validation"
 )
@@ -40,7 +39,7 @@ type ExportOptions struct {
 	Until    int64  // Games played until (Unix milliseconds)
 	Vs       string // Only games against this opponent
 	Rated    string // "true" for rated only, "false" for casual only
-	PerfType string // Game type filter (bullet, blitz, etc.)
+	PerfType string // Game type filter: one or more types with commas between them
 	Color    string // "white" or "black"
 	Analysed bool   // Only games with computer analysis
 	Clocks   bool   // Include clock times in PGN
@@ -48,13 +47,24 @@ type ExportOptions struct {
 	Opening  bool   // Include opening names in PGN
 	Ongoing  bool   // Include ongoing games
 	Sort     string // Sort order: "dateAsc" or "dateDesc"
-	Standard bool   // Leave out variant games, unless PerfType is a variant
+	Standard bool   // Leave out variant games, unless PerfType has a variant
+
+	OutputDir string // Folder for the file (empty = current folder)
+	Update    bool   // Add only new games to the existing file
 }
 
 // standardOnly reports whether to leave out variant games. A variant in
 // PerfType is an explicit request, so it has priority over Standard.
 func (o *ExportOptions) standardOnly() bool {
-	return o.Standard && (o.PerfType == "" || slices.Contains(standardPerfTypes, o.PerfType))
+	if !o.Standard || o.PerfType == "" {
+		return o.Standard
+	}
+	for _, t := range strings.Split(o.PerfType, ",") {
+		if !slices.Contains(standardPerfTypes, t) {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate checks all options are valid.
@@ -65,14 +75,19 @@ func (o *ExportOptions) Validate() error {
 	if o.Since > 0 && o.Until > 0 && o.Since >= o.Until {
 		return fmt.Errorf("invalid dates: since must be earlier than until")
 	}
+	if o.Update && (o.Max > 0 || o.Since > 0 || o.Until > 0) {
+		return fmt.Errorf("update cannot be used with max, since, or until")
+	}
 	if o.Vs != "" {
 		if err := validation.ValidatePlayer(o.Vs); err != nil {
 			return fmt.Errorf("invalid opponent: %w", err)
 		}
 	}
 	if o.PerfType != "" {
-		if err := ValidatePerfType(o.PerfType); err != nil {
-			return err
+		for _, t := range strings.Split(o.PerfType, ",") {
+			if err := ValidatePerfType(t); err != nil {
+				return err
+			}
 		}
 	}
 	if o.Color != "" {
@@ -122,27 +137,6 @@ func ValidateSort(sort string) error {
 		return fmt.Errorf("invalid sort: %s (use 'dateAsc' or 'dateDesc')", sort)
 	}
 	return nil
-}
-
-// ParseDate parses a date string (YYYY-MM-DD or YYYY/MM/DD) into Unix milliseconds.
-func ParseDate(dateStr string) (int64, error) {
-	if dateStr == "" {
-		return 0, fmt.Errorf("empty date string")
-	}
-
-	// Try YYYY-MM-DD format
-	t, err := time.Parse("2006-01-02", dateStr)
-	if err == nil {
-		return t.UTC().UnixMilli(), nil
-	}
-
-	// Try YYYY/MM/DD format
-	t, err = time.Parse("2006/01/02", dateStr)
-	if err == nil {
-		return t.UTC().UnixMilli(), nil
-	}
-
-	return 0, fmt.Errorf("invalid date format: %s (use YYYY-MM-DD)", dateStr)
 }
 
 // BuildAPIURL constructs the API URL with query parameters.

@@ -20,6 +20,9 @@ type HTTPClient interface {
 // does not use HTTPS.
 var ErrInsecureRedirect = errors.New("refusing redirect to a URL without HTTPS")
 
+// ErrIdleTimeout means that a download stopped sending data.
+var ErrIdleTimeout = errors.New("no data received")
+
 // maxResponseBytes limits the memory that one response can use. Downloads are
 // held in memory until they are complete.
 const maxResponseBytes = 1 << 30 // 1 GiB
@@ -58,7 +61,7 @@ type idleTimeoutTransport struct {
 func (t *idleTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
 	timer := time.AfterFunc(t.timeout, func() {
-		cancel(fmt.Errorf("no data received for %s", t.timeout))
+		cancel(fmt.Errorf("%w for %s", ErrIdleTimeout, t.timeout))
 	})
 	resp, err := t.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {

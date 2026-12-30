@@ -20,9 +20,12 @@ The tool is written in Go and compiles to one standalone binary for Windows, Lin
 - Download all games or specify number of months
 - Output in PGN or JSON format
 - Save to individual monthly files or a single combined file
+- Update existing files with only the new games
+- Filter by date, opponent, color, rated or casual, and game type
+- Choose the output folder
 - Download result tracking (reports success/failure counts)
 - Proper User-Agent header compliance with Chess.com API
-- Rate limit handling (HTTP 429)
+- Automatic retry after a rate limit, network error, or server error
 - Input validation to prevent path traversal attacks
 
 ### Lichess.org
@@ -41,8 +44,10 @@ The tool is written in Go and compiles to one standalone binary for Windows, Lin
   - Include opening names
   - Sort order (ascending/descending by date)
 - Secure API token management via 1Password or environment variable
+- Update an existing file with only the new games
+- Choose the output folder
 - Progress indicator during download
-- Rate limit handling per Lichess API guidelines
+- Automatic retry after a rate limit, network error, or server error
 
 ## Installation
 
@@ -122,6 +127,18 @@ Options:
   -f string    Output format: pgn or json (default "pgn")
   -standard    Leave out variants such as Chess960 (default: on)
                Use -standard=false to include them
+  -o string    Folder for the files (default: current folder)
+  -update      Download only what the existing files do not have
+               Use the same options as in the first download
+
+Filtering options:
+  -since date  Only games that ended on or after this date (YYYY-MM-DD)
+  -until date  Only games that ended before this date (YYYY-MM-DD)
+  -vs string   Only games against this opponent
+  -rated bool  Filter: 'true' for rated, 'false' for casual
+  -type string Game types: bullet, blitz, rapid, daily
+               Use commas for more than one, such as blitz,rapid
+  -color str   Only games as: 'white' or 'black'
 ```
 
 #### Examples
@@ -138,6 +155,12 @@ get-pgn chesscom -p magnuscarlsen -s
 
 # Download in JSON format (includes more metadata)
 get-pgn chesscom -p magnuscarlsen -f json
+
+# Add new games to the single file
+get-pgn chesscom -p magnuscarlsen -s -update
+
+# Blitz and rapid games against one opponent, in the folder "games"
+get-pgn chesscom -p magnuscarlsen -s -vs hikaru -type blitz,rapid -o games
 
 # Combine options: last 6 months, single file, JSON format
 get-pgn chesscom -p hikaru -l 6 -s -f json
@@ -159,13 +182,19 @@ Download chess games from lichess.org in PGN format.
 Required:
   -p string    Player username to download games for
 
+Output options:
+  -o string    Folder for the file (default: current folder)
+  -update      Add only new games to the existing file
+               Use the same options as in the first download
+
 Filtering options:
   -max int     Maximum number of games to download
   -since date  Download games played after this date (YYYY-MM-DD)
   -until date  Download games played before this date (YYYY-MM-DD)
   -vs string   Only games against this opponent
   -rated bool  Filter: 'true' for rated, 'false' for casual
-  -type string Game type: bullet, blitz, rapid, classical, chess960, etc.
+  -type string Game types: bullet, blitz, rapid, classical, chess960, etc.
+               Use commas for more than one, such as blitz,rapid
   -color str   Only games as: 'white' or 'black'
   -analysed    Only games with computer analysis
   -standard    Leave out variants such as Chess960 (default: on)
@@ -196,6 +225,9 @@ get-pgn lichess -p DrNykterstein
 # Download last 100 blitz games
 get-pgn lichess -p DrNykterstein -max 100 -type blitz
 
+# Add new blitz and rapid games to the existing file
+get-pgn lichess -p DrNykterstein -type blitz,rapid -update
+
 # Download games from 2024, rated only
 get-pgn lichess -p DrNykterstein -since 2024-01-01 -rated true
 
@@ -212,6 +244,18 @@ get-pgn lichess -p DrNykterstein -clocks -evals -opening
 #### Output Files
 
 Games are saved to `username_lichess.pgn` in the current directory. Each run replaces this file with the games that you requested. If the download stops early or no games match, the tool does not change this file. After an early stop, it saves the complete games to `username_lichess.partial.pgn`.
+
+### Updating Files
+
+With `-update`, the tool keeps the games that you have and adds the new ones. Use the same options as in the first download, because the tool does not record them.
+
+- **Chess.com monthly files:** skips each month that already has a complete file. The newest file is always downloaded again.
+- **Chess.com single file (`-s`):** downloads the months from the newest game in the file, and adds the games that are not in it.
+- **Lichess:** downloads the games from 30 days before the newest game in the file, and adds the games that are not in it. A correspondence game that took longer than that can be missing. A full download includes it.
+
+If there is no file yet, `-update` downloads everything. You cannot combine it with `-since`, `-until`, or `-max`, or with `-l` and `-s` together.
+
+A run without `-update` replaces the files, also when you use filters. To keep a filtered download apart from your complete files, use `-o`.
 
 ## Authentication
 
@@ -340,10 +384,10 @@ The tests cover:
 
 Both APIs implement rate limiting:
 
-- **Chess.com:** Returns HTTP 429 when rate limited. Wait and retry.
-- **Lichess:** Returns HTTP 429 when rate limited. Wait a full minute before retrying.
+- **Chess.com:** Returns HTTP 429 when rate limited.
+- **Lichess:** Returns HTTP 429 when rate limited, and asks clients to wait a full minute.
 
-The tool automatically detects rate limiting and displays appropriate error messages.
+The tool waits and tries again, up to four attempts in total. After a rate limit it waits one minute, or the time that the site asks for (at most five minutes). After a network or server error it waits 2, 4, and 8 seconds. If a Lichess connection drops during the download, the tool does not start again: it saves the complete games to the partial file.
 
 ## Security
 
@@ -361,7 +405,7 @@ The tool automatically detects rate limiting and displays appropriate error mess
 
 ### "rate limited (429)" error
 
-- Wait 1-2 minutes before retrying
+- The tool already tried four times or the site asked for a long wait. Wait a few minutes before you run it again
 - For Lichess, ensure you're using an API token for higher rate limits
 
 ### "No Lichess API token found" (Lichess)
