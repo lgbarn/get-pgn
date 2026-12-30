@@ -59,6 +59,12 @@ func (o *ExportOptions) standardOnly() bool {
 
 // Validate checks all options are valid.
 func (o *ExportOptions) Validate() error {
+	if o.Max < 0 {
+		return fmt.Errorf("invalid max %d: must not be negative", o.Max)
+	}
+	if o.Since > 0 && o.Until > 0 && o.Since >= o.Until {
+		return fmt.Errorf("invalid dates: since must be earlier than until")
+	}
 	if o.Vs != "" {
 		if err := validation.ValidatePlayer(o.Vs); err != nil {
 			return fmt.Errorf("invalid opponent: %w", err)

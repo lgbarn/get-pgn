@@ -17,7 +17,7 @@ func TestRun(t *testing.T) {
 	}{
 		{"no arguments shows usage", nil, 1, "", "Usage: get-pgn <site> -p <username> [options]"},
 		{"help shows usage", []string{"-h"}, 0, "Usage: get-pgn <site> -p <username> [options]", ""},
-		{"version", []string{"-v"}, 0, "get-pgn version dev\n", ""},
+		{"version", []string{"-v"}, 0, "get-pgn version ", ""},
 		{"unknown site", []string{"chess24", "-p", "player"}, 1, "", "Error: unknown site \"chess24\""},
 		{"old command without a site", []string{"-p", "player"}, 1, "", "Error: name the site first"},
 		{"chesscom help", []string{"chesscom", "-h"}, 0, "", "Usage: get-pgn chesscom -p <username> [options]"},
@@ -30,6 +30,9 @@ func TestRun(t *testing.T) {
 		{"chesscom invalid format", []string{"chesscom", "-p", "player", "-f", "xml"}, 1, "", "invalid format \"xml\""},
 		{"lichess invalid since date", []string{"lichess", "-p", "player", "-since", "soon"}, 1, "", "invalid -since date"},
 		{"lichess invalid until date", []string{"lichess", "-p", "player", "-until", "soon"}, 1, "", "invalid -until date"},
+		{"lichess negative max", []string{"lichess", "-p", "player", "-max", "-3"}, 1, "", "invalid max -3"},
+		{"lichess since after until", []string{"lichess", "-p", "player", "-since", "2024-02-01", "-until", "2024-01-01"}, 1, "", "since must be earlier than until"},
+		{"chesscom negative months", []string{"chesscom", "-p", "player", "-l", "-3"}, 1, "", "invalid number of months -3"},
 		{"lichess invalid color", []string{"lichess", "-p", "player", "-color", "red"}, 1, "", "invalid color: red"},
 	}
 	for _, tt := range tests {

@@ -90,8 +90,8 @@ coverage-html: _ensure-coverage
 
 # Coverage for specific package
 coverage-pkg pkg: _ensure-coverage
-    go test -coverprofile={{coverdir}}/{{pkg}}-coverage.out ./{{pkg}}/...
-    go tool cover -func={{coverdir}}/{{pkg}}-coverage.out
+    go test -coverprofile={{coverdir}}/{{replace(pkg, '/', '-')}}-coverage.out ./{{pkg}}/...
+    go tool cover -func={{coverdir}}/{{replace(pkg, '/', '-')}}-coverage.out
 
 # ============================================================================
 # CODE QUALITY RECIPES

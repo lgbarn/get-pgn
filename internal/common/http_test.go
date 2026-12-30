@@ -2,8 +2,10 @@ package common
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -152,4 +154,60 @@ func TestMockHTTPClient(t *testing.T) {
 	if string(body) != "test response" {
 		t.Errorf("body = %q, want %q", string(body), "test response")
 	}
+}
+
+// serveParts sends parts of a body with a pause before each one.
+func serveParts(t *testing.T, parts int, pause time.Duration) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range parts {
+			fmt.Fprint(w, "x")
+			w.(http.Flusher).Flush()
+			select {
+			case <-time.After(pause):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestNewIdleTimeoutHTTPClient(t *testing.T) {
+	const timeout = 500 * time.Millisecond
+
+	t.Run("long download with steady data completes", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", serveParts(t, 20, 50*time.Millisecond), nil)
+		resp, err := NewIdleTimeoutHTTPClient(timeout).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if data, err := io.ReadAll(resp.Body); err != nil || len(data) != 20 {
+			t.Errorf("ReadAll() = %d bytes, %v, want 20 bytes", len(data), err)
+		}
+	})
+
+	t.Run("stalled download fails", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", serveParts(t, 2, time.Minute), nil)
+		resp, err := NewIdleTimeoutHTTPClient(timeout).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if _, err := io.ReadAll(resp.Body); err == nil || err.Error() != "no data received for 500ms" {
+			t.Errorf("ReadAll() error = %v, want idle timeout", err)
+		}
+	})
+
+	t.Run("keeps the redirect and size limits", func(t *testing.T) {
+		client := NewIdleTimeoutHTTPClient(timeout).(*http.Client)
+		if client.CheckRedirect == nil {
+			t.Error("client has no redirect check")
+		}
+		if _, ok := client.Transport.(*idleTimeoutTransport).base.(*limitedTransport); !ok {
+			t.Error("client has no response size limit")
+		}
+	})
 }

@@ -85,7 +85,7 @@ func runLichess(args []string, stderr io.Writer) int {
 
 	// DownloadGames validates the player and the other options.
 	downloader := lichess.NewDownloader(
-		common.NewHTTPClient(common.LichessTimeout), &common.OSFileWriter{}, &lichess.DefaultTokenProvider{})
+		common.NewIdleTimeoutHTTPClient(common.LichessTimeout), &common.OSFileWriter{}, &lichess.DefaultTokenProvider{})
 	if _, err := downloader.DownloadGames(player, opts); err != nil {
 		return fail(stderr, err)
 	}

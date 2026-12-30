@@ -70,3 +70,28 @@ func TestRun_StandardGamesAreTheDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestRun_ChesscomFailedMonthSetsExitCode(t *testing.T) {
+	t.Chdir(t.TempDir())
+	oldTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, `{"games":[{"pgn":"game\n","rules":"chess"}]}`
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/archives"):
+			body = `{"archives":["https://api.chess.com/pub/player/player/games/2024/01","https://api.chess.com/pub/player/player/games/2024/02"]}`
+		case strings.HasSuffix(req.URL.Path, "/02"):
+			status = http.StatusInternalServerError
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"chesscom", "-p", "player"}, &stdout, &stderr); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if want := "Downloaded 1 archives successfully, 1 failed"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout = %q, want to contain %q", stdout.String(), want)
+	}
+}

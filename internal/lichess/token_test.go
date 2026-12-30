@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -136,5 +137,21 @@ func TestMockTokenProvider(t *testing.T) {
 	_, err = mockErr.GetToken()
 	if err == nil {
 		t.Error("expected error, got nil")
+	}
+}
+
+func TestFetchAPIToken_EnvVarHasPriority(t *testing.T) {
+	dir := t.TempDir()
+	op := "#!/bin/sh\necho token-from-1password\n"
+	if err := os.WriteFile(filepath.Join(dir, "op"), []byte(op), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	for env, want := range map[string]string{"": "token-from-1password", "token-from-env": "token-from-env"} {
+		t.Setenv("LICHESS_API_TOKEN", env)
+		if got, err := FetchAPIToken(); err != nil || got != want {
+			t.Errorf("with LICHESS_API_TOKEN=%q: FetchAPIToken() = %q, %v, want %q", env, got, err, want)
+		}
 	}
 }
