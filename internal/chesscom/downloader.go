@@ -36,6 +36,9 @@ func (c *DownloadConfig) Validate() error {
 	if c.Format != "pgn" && c.Format != "json" {
 		return fmt.Errorf("invalid format %q, must be 'pgn' or 'json'", c.Format)
 	}
+	if c.MonthsLimit < 0 {
+		return fmt.Errorf("invalid number of months %d, must not be negative", c.MonthsLimit)
+	}
 	return nil
 }
 
@@ -131,8 +134,16 @@ func (d *Downloader) writeSingleFile(config DownloadConfig, months [][]byte, res
 	}
 
 	filename := config.Player + config.GetExtension()
+	if combined == nil && result.Failed == 0 {
+		fmt.Printf("No games found, %s was not changed\n", filename)
+		return nil
+	}
 	target := filename
 	if result.Failed > 0 {
+		if combined == nil {
+			return fmt.Errorf("%d of %d downloads failed: %s was not changed, the other months have no games",
+				result.Failed, result.Failed+result.Succeeded, filename)
+		}
 		target = config.Player + ".partial" + config.GetExtension()
 	}
 	if err := d.fileWriter.Replace(target, combined); err != nil {
@@ -154,10 +165,22 @@ type monthlyGames struct {
 }
 
 // combineMonths joins PGN text, or merges JSON months into one document with
-// the same structure as a single month.
+// the same structure as a single month. The months must be oldest first. Within
+// a month, Chess.com lists the newest game first in PGN and last in JSON, so the
+// PGN months are reversed to keep one order in the whole file. The result is nil
+// if there are no games.
 func combineMonths(months [][]byte, format string) ([]byte, error) {
 	if format != "json" {
-		return append(bytes.Join(months, []byte("\n")), '\n'), nil
+		var withGames [][]byte
+		for _, month := range slices.Backward(months) {
+			if len(bytes.TrimSpace(month)) > 0 {
+				withGames = append(withGames, month)
+			}
+		}
+		if len(withGames) == 0 {
+			return nil, nil
+		}
+		return append(bytes.Join(withGames, []byte("\n")), '\n'), nil
 	}
 
 	all := monthlyGames{Games: []json.RawMessage{}}
@@ -167,6 +190,9 @@ func combineMonths(months [][]byte, format string) ([]byte, error) {
 			return nil, fmt.Errorf("parsing games: %w", err)
 		}
 		all.Games = append(all.Games, month.Games...)
+	}
+	if len(all.Games) == 0 {
+		return nil, nil
 	}
 	combined, err := json.Marshal(all)
 	if err != nil {

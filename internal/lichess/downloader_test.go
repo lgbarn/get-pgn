@@ -431,3 +431,30 @@ func TestDownloader_DownloadGames_FileError(t *testing.T) {
 		t.Errorf("error = %q, want to contain 'writing file'", err.Error())
 	}
 }
+
+func TestDownloader_DownloadGames_NoGamesKeepsExistingFile(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty response": "",
+		"only variants":  "[Event \"A\"]\n[Variant \"From Position\"]\n\n1. e4 *\n\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &common.MockHTTPClient{DoFunc: func(*http.Request) (*http.Response, error) {
+				return common.NewMockResponse(http.StatusOK, body), nil
+			}}
+			files := common.NewMockFileWriter()
+			if err := files.Replace("player_lichess.pgn", []byte("old games")); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := NewDownloader(client, files, &MockTokenProvider{Token: "token"}).
+				DownloadGames("player", ExportOptions{Standard: true})
+
+			if err != nil {
+				t.Fatalf("DownloadGames() error = %v", err)
+			}
+			if got := files.Files["player_lichess.pgn"].Buffer.String(); got != "old games" {
+				t.Errorf("player_lichess.pgn = %q, want %q", got, "old games")
+			}
+		})
+	}
+}

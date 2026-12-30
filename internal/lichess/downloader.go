@@ -101,8 +101,8 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 		fmt.Printf("  Rated: %s\n", opts.Rated)
 	}
 
-	// Hold the games in memory until the download is complete. The rate limit
-	// and LichessTimeout keep the size small.
+	// Hold the games in memory until the download is complete. The HTTP client
+	// limits the size.
 	var games bytes.Buffer
 	reader := bufio.NewReader(response.Body)
 	gameCount := 0
@@ -142,6 +142,10 @@ func (d *Downloader) DownloadGames(player string, opts ExportOptions) (*Download
 	if opts.Max > 0 && gameCount > opts.Max {
 		data = firstGames(data, opts.Max)
 		gameCount = opts.Max
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		fmt.Printf("No games found, %s was not changed\n", filename)
+		return &DownloadResult{Filename: filename}, nil
 	}
 	lineCount := bytes.Count(data, []byte("\n"))
 

@@ -53,5 +53,8 @@ func runChesscom(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	fmt.Fprintln(stdout, result.Summary())
+	if result.HasErrors() {
+		return 1 // the messages above name each month that failed
+	}
 	return 0
 }

@@ -1,12 +1,17 @@
 package lichess
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
+
+// onePasswordTimeout gives enough time to approve a 1Password prompt.
+const onePasswordTimeout = time.Minute
 
 // ErrNoToken means that no token is configured. Lichess allows anonymous
 // downloads at a lower rate, so callers can continue without a token.
@@ -17,7 +22,7 @@ type TokenProvider interface {
 	GetToken() (string, error)
 }
 
-// DefaultTokenProvider tries 1Password first, then environment variable.
+// DefaultTokenProvider tries the environment variable first, then 1Password.
 type DefaultTokenProvider struct{}
 
 // GetToken retrieves the Lichess API token.
@@ -25,22 +30,22 @@ func (p *DefaultTokenProvider) GetToken() (string, error) {
 	return FetchAPIToken()
 }
 
-// FetchAPIToken retrieves the Lichess API token from 1Password or environment variable.
+// FetchAPIToken retrieves the Lichess API token from the environment variable or 1Password.
+// The variable has priority, so that it can replace the stored token for one command.
 func FetchAPIToken() (string, error) {
-	// Try 1Password first
-	cmd := exec.Command("op", "read", "op://Private/Lichess API/credential")
+	if token := strings.TrimSpace(os.Getenv("LICHESS_API_TOKEN")); token != "" {
+		return token, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), onePasswordTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "op", "read", "op://Private/Lichess API/credential")
 	output, err := cmd.Output()
 	if err == nil {
 		token := strings.TrimSpace(string(output))
 		if token != "" {
 			return token, nil
 		}
-	}
-
-	// Fall back to environment variable
-	token := os.Getenv("LICHESS_API_TOKEN")
-	if token != "" {
-		return strings.TrimSpace(token), nil
 	}
 
 	return "", ErrNoToken

@@ -41,7 +41,6 @@ The tool is written in Go and compiles to one standalone binary for Windows, Lin
   - Include opening names
   - Sort order (ascending/descending by date)
 - Secure API token management via 1Password or environment variable
-- Token caching (1Password CLI called only once per session)
 - Progress indicator during download
 - Rate limit handling per Lichess API guidelines
 
@@ -147,7 +146,7 @@ get-pgn chesscom -p hikaru -l 6 -s -f json
 #### Output Files
 
 - **Multiple files (default):** `username_YYYY-MM.pgn` (one per month)
-- **Single file (`-s`):** `username.pgn`. Each run replaces this file with the months that you requested. If a month fails, the tool does not change this file. It saves the other months to `username.partial.pgn`.
+- **Single file (`-s`):** `username.pgn`. Each run replaces this file with the months that you requested. The newest game is first in PGN and last in JSON. If a month fails or no games match, the tool does not change this file. After a failed month, it saves the other months to `username.partial.pgn`.
 - **JSON format (`-f json`):** `.json` extension instead of `.pgn`
 
 ### Lichess.org
@@ -212,7 +211,7 @@ get-pgn lichess -p DrNykterstein -clocks -evals -opening
 
 #### Output Files
 
-Games are saved to `username_lichess.pgn` in the current directory. Each run replaces this file with the games that you requested. If the download stops early, the tool does not change this file. It saves the complete games to `username_lichess.partial.pgn`.
+Games are saved to `username_lichess.pgn` in the current directory. Each run replaces this file with the games that you requested. If the download stops early or no games match, the tool does not change this file. After an early stop, it saves the complete games to `username_lichess.partial.pgn`.
 
 ## Authentication
 
@@ -254,7 +253,7 @@ LICHESS_API_TOKEN="your-token" get-pgn lichess -p username
 3. Create a new personal access token
 4. No special scopes are required for downloading games
 
-**Note:** The API token is cached after first retrieval. If using 1Password CLI, it's only called once per session for better performance.
+**Note:** If both are configured, `LICHESS_API_TOKEN` has priority over 1Password.
 
 ## API Documentation
 
@@ -357,7 +356,7 @@ The tool automatically detects rate limiting and displays appropriate error mess
 
 ### "player not found" error
 
-- Verify the username spelling (case-insensitive for Lichess, check exact case for Chess.com)
+- Verify the username spelling (upper and lower case do not matter)
 - Ensure the player has public games
 
 ### "rate limited (429)" error
@@ -375,7 +374,7 @@ This is a notice, not an error. The download continues with anonymous access. To
 ### Slow downloads
 
 - Large game archives can take several minutes
-- Lichess has a 10-minute timeout for large requests
+- Lichess sends about 20 games per second, so a large account can take many minutes. The download stops only if no data arrives for 10 minutes
 - Chess.com has a 2-minute timeout per monthly archive
 
 ## License

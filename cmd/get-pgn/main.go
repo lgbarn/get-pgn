@@ -7,11 +7,23 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 )
 
-// version can be set at build time with -ldflags
-var version = "dev"
+// version can be set at build time with -ldflags. If it is empty, the tool
+// shows the version that Go recorded in the binary.
+var version = ""
+
+func currentVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 const usage = `Usage: get-pgn <site> -p <username> [options]
 
@@ -49,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "lichess":
 		return runLichess(args[1:], stderr)
 	case "-v", "--version":
-		fmt.Fprintf(stdout, "get-pgn version %s\n", version)
+		fmt.Fprintf(stdout, "get-pgn version %s\n", currentVersion())
 		return 0
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)

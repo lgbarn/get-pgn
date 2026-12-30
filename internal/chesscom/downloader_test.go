@@ -320,7 +320,7 @@ func TestDownloader_Download_SingleFileRerunReplacesGames(t *testing.T) {
 		if _, err := downloader.Download(config, archives); err != nil {
 			t.Fatalf("run %d: Download() error = %v", run, err)
 		}
-		assertFile(t, files, "player.pgn", "jan game\n\nfeb game\n\n")
+		assertFile(t, files, "player.pgn", "feb game\n\njan game\n\n") // newest first
 	}
 }
 
@@ -564,5 +564,46 @@ func TestDownloader_buildDownloadURL(t *testing.T) {
 				t.Errorf("buildDownloadURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDownloader_Download_SingleFileWithoutGamesKeepsExistingFile(t *testing.T) {
+	const variants = `{"games":[{"pgn":"variant\\n","rules":"chess960"}]}`
+	for _, format := range []string{"pgn", "json"} {
+		t.Run(format, func(t *testing.T) {
+			name := "player." + format
+			files := filesWith(t, name, "old games")
+			client := httpWithResponses(t, map[string]cannedResponse{janURL: {http.StatusOK, variants}})
+
+			_, err := NewDownloader(client, files).Download(
+				DownloadConfig{Player: "player", Format: format, SingleFile: true, Standard: true},
+				&MonthlyArchives{Archives: []string{janURL}})
+
+			if err != nil {
+				t.Fatalf("Download() error = %v", err)
+			}
+			assertFile(t, files, name, "old games")
+		})
+	}
+}
+
+func TestDownloader_Download_SingleFileFailedMonthWithoutOtherGames(t *testing.T) {
+	files := filesWith(t, "player.pgn", "old games")
+	client := httpWithResponses(t, map[string]cannedResponse{
+		janURL: {http.StatusOK, `{"games":[]}`},
+		febURL: {},
+	})
+
+	_, err := NewDownloader(client, files).Download(
+		DownloadConfig{Player: "player", Format: "pgn", SingleFile: true, Standard: true},
+		&MonthlyArchives{Archives: []string{janURL, febURL}})
+
+	want := "1 of 2 downloads failed: player.pgn was not changed, the other months have no games"
+	if err == nil || err.Error() != want {
+		t.Errorf("Download() error = %v, want %q", err, want)
+	}
+	assertFile(t, files, "player.pgn", "old games")
+	if len(files.Files) != 1 {
+		t.Errorf("files = %v, want only player.pgn", files.Files)
 	}
 }
