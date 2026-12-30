@@ -41,7 +41,7 @@ func (c *Client) GetArchives(player string) (*MonthlyArchives, error) {
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusTooManyRequests {
-		return nil, fmt.Errorf("rate limited (429) - wait and retry")
+		return nil, errRateLimited
 	}
 	if response.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("player '%s' not found", player)

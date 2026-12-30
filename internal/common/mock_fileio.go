@@ -1,6 +1,10 @@
 package common
 
-import "bytes"
+import (
+	"bytes"
+	"io/fs"
+	"time"
+)
 
 // MockWriteSyncCloser implements WriteSyncCloser for testing.
 type MockWriteSyncCloser struct {
@@ -51,6 +55,7 @@ type MockFileWriter struct {
 	Files      map[string]*MockWriteSyncCloser
 	CreateErr  error
 	ReplaceErr error
+	ModTimes   map[string]time.Time // zero time if a file is not listed
 }
 
 // NewMockFileWriter creates a new mock file writer.
@@ -78,4 +83,21 @@ func (m *MockFileWriter) Replace(filename string, data []byte) error {
 	mock.Buffer.Write(data)
 	m.Files[filename] = mock
 	return nil
+}
+
+// ReadFile returns the content of filename.
+func (m *MockFileWriter) ReadFile(filename string) ([]byte, error) {
+	f, ok := m.Files[filename]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return bytes.Clone(f.Buffer.Bytes()), nil
+}
+
+// ModTime returns the time from ModTimes.
+func (m *MockFileWriter) ModTime(filename string) (time.Time, error) {
+	if _, ok := m.Files[filename]; !ok {
+		return time.Time{}, fs.ErrNotExist
+	}
+	return m.ModTimes[filename], nil
 }
