@@ -423,7 +423,7 @@ This is a notice, not an error. The download continues with anonymous access. To
 
 ## License
 
-MIT License - See LICENSE file for details.
+MIT License - See the [LICENSE](LICENSE) file for details.
 
 ## Contributing
 
